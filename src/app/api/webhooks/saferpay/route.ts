@@ -13,11 +13,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { insertWebhookEvent, markWebhookEventProcessed } from '@/modules/payments/payment.repository';
 import { handleSaferpayNotify, PaymentSettlementInProgressError } from '@/modules/payments/payment.service';
 import { formatSafeErrorMessage } from '@/modules/payments/safe-error';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 // Assert/Capture + await MyRent sync može trajati dulje od default serverless limita.
 export const maxDuration = 60;
 
 async function processNotify(orderId: string, result: string | null) {
+  // Preview ne smije Assert/Capture nad produkcijskim bookingom.
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   const eventId = `saferpay_${orderId}_${result ?? 'unknown'}`;
 
   let webhookRow: { id: string };

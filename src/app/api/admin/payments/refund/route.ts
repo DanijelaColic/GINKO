@@ -2,8 +2,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isAdminAuthenticatedFromRequest } from '@/lib/admin-auth';
 import { issueRefund } from '@/modules/payments/payment.service';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 export async function POST(request: NextRequest) {
+  // Preview ne smije poslati Refund prema Saferpayu.
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

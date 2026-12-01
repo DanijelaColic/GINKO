@@ -9,12 +9,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isAuthorizedCronRequest } from '@/lib/cron-auth';
 import { runMyRentInboundCancelSync } from '@/modules/myrent/myrent.inbound-cancel';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
+  // Produkcijski pg_cron zove produkcijski URL. Preview ne otkazuje rezervacije.
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!isAuthorizedCronRequest(request)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

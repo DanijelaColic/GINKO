@@ -10,6 +10,10 @@ import {
   getSpaWellnessSurchargePerNight,
   setSpaWellnessSurchargePerNight,
 } from '@/modules/myrent/myrent.spa-pricing';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 export async function GET(request: NextRequest) {
   if (!(await isAdminAuthenticatedFromRequest(request))) {
@@ -26,6 +30,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
