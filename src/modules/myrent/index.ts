@@ -133,6 +133,7 @@ export {
   isMyRentPaymentSyncLiveAllowedForBooking,
   MYRENT_PRODUCTION_PAYMENT_SYNC_CONFIRM_TOKEN,
   MYRENT_TEST_PAYMENT_SYNC_CONFIRM_TOKEN,
+  MYRENT_CONFIRMED_SAFERPAY_PAYMENT_METHOD_ID,
 } from './myrent.payment-sync-config';
 
 export {
@@ -153,7 +154,10 @@ export type {
   MyRentPaymentRefundSyncResult,
   MyRentPaymentRefundSyncStatus,
 } from './myrent.payment-sync.types';
-export { MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER } from './myrent.payment-sync.types';
+export {
+  MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER,
+  MYRENT_PAYMENT_MANUAL_RECONCILE_CONFIRM,
+} from './myrent.payment-sync.types';
 export {
   buildMyRentPaymentAddRequestBody,
   executeLiveMyRentPaymentAdd,

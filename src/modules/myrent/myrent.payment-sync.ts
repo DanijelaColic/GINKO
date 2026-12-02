@@ -1,6 +1,6 @@
 /**
  * Orkestracija MyRent payment_add nakon uspješnog rent_add (live_ok).
- * One-shot claim PRIJE HTTP-a. in_advance_paid nije razlog za skip.
+ * One-shot claim PRIJE HTTP-a. Statusi samo preko kontroliranih tranzicija.
  */
 
 import type { BookingForMyRentSync } from './myrent.booking-payload';
@@ -59,7 +59,7 @@ export function isMyRentPaymentSyncBlocked(
   return { blocked: false, reason: null };
 }
 
-async function saveLiveOkOrUncertain(params: {
+async function saveLiveOkOrKeepUncertain(params: {
   bookingId: string;
   myrentRentId: string;
   paymentMethodId: number;
@@ -68,39 +68,53 @@ async function saveLiveOkOrUncertain(params: {
   now: string;
 }): Promise<MyRentPaymentSyncResult> {
   const store = getMyRentPaymentSyncStore();
-  const liveOk: MyRentPaymentSyncRecord = {
-    bookingId: params.bookingId,
-    status: 'live_ok',
-    myrentRentId: params.myrentRentId,
-    paymentMethodId: params.paymentMethodId,
-    amount: params.amount,
-    error: null,
-    attemptedAt: params.now,
-    attemptCount: params.attemptCount,
-  };
   try {
-    await store.save(liveOk);
-    return toResult(liveOk, null);
+    const row = await store.transitionDeposit({
+      bookingId: params.bookingId,
+      status: 'live_ok',
+      myrentRentId: params.myrentRentId,
+      paymentMethodId: params.paymentMethodId,
+      amount: params.amount,
+      error: null,
+      attemptedAt: params.now,
+      attemptCount: params.attemptCount,
+      myrentPaymentConfirmed: true,
+    });
+    return toResult(row, null);
   } catch (err) {
     const message =
       err instanceof Error
         ? err.message
         : 'save_failed_after_confirmed_payment_add';
-    const uncertain: MyRentPaymentSyncRecord = {
-      bookingId: params.bookingId,
-      status: 'uncertain',
-      myrentRentId: params.myrentRentId,
-      paymentMethodId: params.paymentMethodId,
-      amount: params.amount,
-      error: `save_failed_after_live_ok: ${message}`.slice(0, 500),
-      attemptedAt: params.now,
-      attemptCount: params.attemptCount,
-    };
-    await store.save(uncertain).catch(() => undefined);
-    return toResult(uncertain, {
+    const uncertain = await store
+      .transitionDeposit({
+        bookingId: params.bookingId,
+        status: 'uncertain',
+        myrentRentId: params.myrentRentId,
+        paymentMethodId: params.paymentMethodId,
+        amount: params.amount,
+        error: `save_failed_after_live_ok: ${message}`.slice(0, 500),
+        attemptedAt: params.now,
+        attemptCount: params.attemptCount,
+        myrentPaymentConfirmed: false,
+      })
+      .catch(() => null);
+    const record =
+      uncertain ??
+      ({
+        bookingId: params.bookingId,
+        status: 'uncertain' as const,
+        myrentRentId: params.myrentRentId,
+        paymentMethodId: params.paymentMethodId,
+        amount: params.amount,
+        error: `save_failed_after_live_ok: ${message}`.slice(0, 500),
+        attemptedAt: params.now,
+        attemptCount: params.attemptCount,
+      } satisfies MyRentPaymentSyncRecord);
+    return toResult(record, {
       type: 'myrent_payment_sync_uncertain',
       bookingId: params.bookingId,
-      message: uncertain.error!,
+      message: record.error!,
     });
   }
 }
@@ -143,81 +157,88 @@ export async function ensureMyRentDepositPaymentSync(
     );
   }
 
-  if (!isMyRentPaymentSyncFeatureEnabled()) {
-    const record: MyRentPaymentSyncRecord = {
-      bookingId: booking.id,
-      status: 'skipped_disabled',
-      myrentRentId,
-      paymentMethodId: methodId ?? 0,
-      amount: Number(booking.deposit),
-      error: explainMyRentPaymentSyncBlocked(booking.id),
-      attemptedAt: now,
-      attemptCount: existing?.attemptCount ?? 0,
-    };
-    await store.save(record).catch(() => undefined);
+  const softSkip = async (
+    status: 'skipped_disabled' | 'failed',
+    error: string,
+    paymentMethodId: number,
+  ) => {
+    const record = await store
+      .transitionDeposit({
+        bookingId: booking.id,
+        status,
+        myrentRentId,
+        paymentMethodId,
+        amount: Number(booking.deposit),
+        error,
+        attemptedAt: now,
+        attemptCount: existing?.attemptCount ?? 0,
+        myrentPaymentConfirmed: false,
+      })
+      .catch(() => ({
+        bookingId: booking.id,
+        status,
+        myrentRentId,
+        paymentMethodId,
+        amount: Number(booking.deposit),
+        error,
+        attemptedAt: now,
+        attemptCount: existing?.attemptCount ?? 0,
+      }));
     return toResult(record, null);
+  };
+
+  if (!isMyRentPaymentSyncFeatureEnabled()) {
+    return softSkip(
+      'skipped_disabled',
+      explainMyRentPaymentSyncBlocked(booking.id),
+      methodId ?? 0,
+    );
   }
 
   if (methodId == null) {
-    const record: MyRentPaymentSyncRecord = {
-      bookingId: booking.id,
-      status: 'skipped_disabled',
-      myrentRentId,
-      paymentMethodId: 0,
-      amount: Number(booking.deposit),
-      error: 'missing_method_id',
-      attemptedAt: now,
-      attemptCount: existing?.attemptCount ?? 0,
-    };
-    await store.save(record).catch(() => undefined);
-    return toResult(record, null);
+    return softSkip('skipped_disabled', 'missing_method_id', 0);
   }
 
   if (!isMyRentPaymentSyncLiveAllowedForBooking(booking.id)) {
-    const record: MyRentPaymentSyncRecord = {
-      bookingId: booking.id,
-      status: 'skipped_disabled',
-      myrentRentId,
-      paymentMethodId: methodId,
-      amount: Number(booking.deposit),
-      error: explainMyRentPaymentSyncBlocked(booking.id),
-      attemptedAt: now,
-      attemptCount: existing?.attemptCount ?? 0,
-    };
-    await store.save(record).catch(() => undefined);
-    return toResult(record, null);
+    return softSkip(
+      'skipped_disabled',
+      explainMyRentPaymentSyncBlocked(booking.id),
+      methodId,
+    );
   }
 
   const amountCheck = normalizeMyRentPaymentAmount(Number(booking.deposit));
   if (!amountCheck.ok) {
-    const record: MyRentPaymentSyncRecord = {
-      bookingId: booking.id,
-      status: 'failed',
-      myrentRentId,
-      paymentMethodId: methodId,
-      amount: Number(booking.deposit),
-      error: amountCheck.error,
-      attemptedAt: now,
-      attemptCount: existing?.attemptCount ?? 0,
-    };
-    await store.save(record).catch(() => undefined);
-    return toResult(record, null);
+    return softSkip('failed', amountCheck.error, methodId);
   }
 
-  // Read-only signal — nikad samostalan razlog za skip.
-  // Ako kasnije rent_get dobije payments[], hasConfirmedRecordedPayment će biti true.
   const evidence = await fetchMyRentRentPaymentEvidence({
     rentGuid: myrentRentGuid,
   });
   if (evidence?.hasConfirmedRecordedPayment === true) {
-    const record = await store.markAlreadyPaidManual({
+    if (existing?.status === 'uncertain') {
+      const row = await store.reconcileDepositManual({
+        bookingId: booking.id,
+        toStatus: 'skipped_already_paid',
+        confirmToken: 'I_CONFIRM_MYRENT_PAYMENT_STATE',
+        auditNote: 'confirmed_recorded_payment_from_rent_get',
+        myrentPaymentConfirmed: true,
+      });
+      return toResult(row, null);
+    }
+    const row = await store.transitionDeposit({
       bookingId: booking.id,
+      status: 'skipped_already_paid',
       myrentRentId,
       paymentMethodId: methodId,
       amount: amountCheck.amount,
-      note: 'confirmed_recorded_payment_from_rent_get',
+      error: null,
+      attemptedAt: now,
+      attemptCount: existing?.attemptCount ?? 0,
+      myrentPaymentConfirmed: true,
+      reconcileAudit: `AUTO_EVIDENCE|${now}|confirmed_recorded_payment_from_rent_get`,
     });
-    return toResult(record, null);
+    return toResult(row, null);
   }
 
   const claim = await store.claimOneShotAttempt({
@@ -256,7 +277,7 @@ export async function ensureMyRentDepositPaymentSync(
   });
 
   if (transport.ok && transport.confirmedLiveSync) {
-    return saveLiveOkOrUncertain({
+    return saveLiveOkOrKeepUncertain({
       bookingId: booking.id,
       myrentRentId,
       paymentMethodId: methodId,
@@ -266,47 +287,27 @@ export async function ensureMyRentDepositPaymentSync(
     });
   }
 
-  // Nakon claima: ostani uncertain osim ako request nije poslan (tada failed).
-  if (transport.requestNotSent) {
-    const record: MyRentPaymentSyncRecord = {
-      bookingId: booking.id,
-      status: 'failed',
-      myrentRentId,
-      paymentMethodId: methodId,
-      amount: amountCheck.amount,
-      error: transport.error ?? 'payment_add nije poslan',
-      attemptedAt: now,
-      attemptCount,
-    };
-    // Claim je već uncertain — ostavi uncertain da spriječi auto-resend nakon claima.
-    // Izuzetak: requestNotSent prije HTTP-a, ali claim je potrošen → uncertain (kao rent sync).
-    const uncertain: MyRentPaymentSyncRecord = {
-      ...record,
-      status: 'uncertain',
-      error: `claimed_but_request_not_sent: ${record.error}`.slice(0, 500),
-    };
-    await store.save(uncertain);
-    return toResult(uncertain, {
-      type: 'myrent_payment_sync_uncertain',
-      bookingId: booking.id,
-      message: uncertain.error!,
-    });
-  }
-
-  const record: MyRentPaymentSyncRecord = {
+  // Nakon claima ostaje uncertain (uključujući requestNotSent) — bez auto-resenda.
+  const uncertain = await store.transitionDeposit({
     bookingId: booking.id,
     status: 'uncertain',
     myrentRentId,
     paymentMethodId: methodId,
     amount: amountCheck.amount,
-    error: transport.error ?? 'payment_add nejasan / nepoznat ishod',
+    error: transport.requestNotSent
+      ? `claimed_but_request_not_sent: ${transport.error ?? 'nije poslan'}`.slice(
+          0,
+          500,
+        )
+      : (transport.error ?? 'payment_add nejasan / nepoznat ishod'),
     attemptedAt: now,
     attemptCount,
-  };
-  await store.save(record);
-  return toResult(record, {
+    myrentPaymentConfirmed: false,
+  });
+
+  return toResult(uncertain, {
     type: 'myrent_payment_sync_uncertain',
     bookingId: booking.id,
-    message: record.error!,
+    message: uncertain.error!,
   });
 }

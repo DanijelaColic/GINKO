@@ -19,6 +19,14 @@ export const MYRENT_TEST_PAYMENT_SYNC_CONFIRM_TOKEN =
 export const MYRENT_PRODUCTION_PAYMENT_SYNC_CONFIRM_TOKEN =
   'I_UNDERSTAND_PRODUCTION_MYRENT_PAYMENT_SYNC';
 
+/**
+ * Potvrđeno u produkcijskom MyRent UI (Payment Methods):
+ * Code 03 · Kartica – Saferpay · Card · fiskalizacija K · auto fiscal off.
+ * https://app.myrent.hr/registars/payment_methods/122675
+ * Vrijednost ide isključivo preko env MYRENT_PAYMENT_METHOD_SAFERPAY_ID — nije default.
+ */
+export const MYRENT_CONFIRMED_SAFERPAY_PAYMENT_METHOD_ID = 122675;
+
 function parseBool(raw: string | undefined, defaultValue: boolean): boolean {
   if (raw === undefined || raw.trim() === '') return defaultValue;
   const v = raw.trim().toLowerCase();

@@ -16,6 +16,8 @@ export type MyRentPaymentSyncRecord = {
   error: string | null;
   attemptedAt: string;
   attemptCount: number;
+  myrentPaymentConfirmed?: boolean;
+  reconcileAudit?: string | null;
 };
 
 export type MyRentPaymentSyncResult = {
@@ -53,15 +55,20 @@ export type MyRentPaymentRefundSyncRecord = {
   myrentRentId: string;
   paymentMethodId: number;
   amount: number;
+  currencyId?: number;
   error: string | null;
   attemptedAt: string;
   attemptCount: number;
+  saferpayOk?: boolean;
+  reconcileAudit?: string | null;
 };
 
 export type MyRentPaymentRefundSyncResult = {
   record: MyRentPaymentRefundSyncRecord;
   adminAlert: {
-    type: 'myrent_payment_refund_sync_uncertain';
+    type:
+      | 'myrent_payment_refund_sync_uncertain'
+      | 'myrent_payment_refund_needs_manual';
     bookingId: string;
     providerRefundId: string;
     message: string;
@@ -74,3 +81,6 @@ export type MyRentPaymentRefundSyncResult = {
  */
 export const MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER =
   'myrent_payment_amount_decimal_undocumented';
+
+export const MYRENT_PAYMENT_MANUAL_RECONCILE_CONFIRM =
+  'I_CONFIRM_MYRENT_PAYMENT_STATE';

@@ -125,18 +125,6 @@ export async function runMyRentPaymentOneShotCli(
 
   const paymentStore = getMyRentPaymentSyncStore();
   const existingPay = await paymentStore.get(bookingId);
-  if (
-    existingPay?.status === 'live_ok' ||
-    existingPay?.status === 'uncertain' ||
-    existingPay?.status === 'skipped_already_paid'
-  ) {
-    console.error(
-      'Precheck failed: payment sync already terminal:',
-      existingPay.status,
-    );
-    return 1;
-  }
-
   const methodId = getMyRentSaferpayPaymentMethodId();
   console.log(
     JSON.stringify(
@@ -180,10 +168,21 @@ export async function runMyRentPaymentOneShotCli(
     ),
   );
 
+  // Ručni reconcile dozvoljen i iz uncertain (bez novog POST-a).
   if (markAlreadyPaid) {
+    if (
+      existingPay?.status === 'live_ok' ||
+      existingPay?.status === 'skipped_already_paid'
+    ) {
+      console.error(
+        'Precheck failed: payment sync already reconciled:',
+        existingPay.status,
+      );
+      return 1;
+    }
     if (dryRun) {
       console.log(
-        'DRY-RUN: would mark skipped_already_paid after manual MyRent UI confirmation.',
+        'DRY-RUN: would mark skipped_already_paid after manual MyRent UI confirmation + audit.',
       );
       return 0;
     }
@@ -191,15 +190,47 @@ export async function runMyRentPaymentOneShotCli(
       console.error('Missing MYRENT_PAYMENT_METHOD_SAFERPAY_ID');
       return 1;
     }
-    const record = await paymentStore.markAlreadyPaidManual({
+    if (
+      existingPay?.status === 'uncertain' ||
+      existingPay?.status === 'failed' ||
+      existingPay?.status === 'pending'
+    ) {
+      const record = await paymentStore.reconcileDepositManual({
+        bookingId,
+        toStatus: 'skipped_already_paid',
+        confirmToken: 'I_CONFIRM_MYRENT_PAYMENT_STATE',
+        auditNote: 'manual_ui_confirmation_already_paid',
+        myrentPaymentConfirmed: true,
+      });
+      console.log('Reconciled', record.status, record.reconcileAudit);
+      return 0;
+    }
+    const record = await paymentStore.transitionDeposit({
       bookingId,
+      status: 'skipped_already_paid',
       myrentRentId: rentSync.myrentRentId,
       paymentMethodId: methodId,
       amount: amountCheck.amount,
-      note: 'manual_ui_confirmation_already_paid',
+      error: null,
+      attemptedAt: new Date().toISOString(),
+      attemptCount: existingPay?.attemptCount ?? 0,
+      myrentPaymentConfirmed: true,
+      reconcileAudit: `MANUAL_RECONCILE|${new Date().toISOString()}|manual_ui_confirmation_already_paid`,
     });
-    console.log('Marked', record.status);
+    console.log('Marked', record.status, record.reconcileAudit);
     return 0;
+  }
+
+  if (
+    existingPay?.status === 'live_ok' ||
+    existingPay?.status === 'uncertain' ||
+    existingPay?.status === 'skipped_already_paid'
+  ) {
+    console.error(
+      'Precheck failed: payment sync already terminal:',
+      existingPay.status,
+    );
+    return 1;
   }
 
   if (dryRun) {
@@ -214,7 +245,9 @@ export async function runMyRentPaymentOneShotCli(
   }
 
   if (methodId == null) {
-    console.error('BLOCKER: MYRENT_PAYMENT_METHOD_SAFERPAY_ID not set/confirmed.');
+    console.error(
+      'Missing env MYRENT_PAYMENT_METHOD_SAFERPAY_ID (potvrđeni ID: 122675).',
+    );
     return 1;
   }
   if (!isMyRentPaymentSyncLiveAllowedForBooking(bookingId)) {

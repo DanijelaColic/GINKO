@@ -306,7 +306,7 @@ describe('ensureMyRentDepositPaymentSync', () => {
     );
   });
 
-  it('pad save nakon confirmedLiveSync → uncertain, bez drugog POST-a', async () => {
+  it('pad transitionDeposit(live_ok) nakon confirmedLiveSync → uncertain, bez drugog POST-a', async () => {
     process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
     process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
     vi.spyOn(
@@ -321,14 +321,16 @@ describe('ensureMyRentDepositPaymentSync', () => {
       uncertain: false,
     });
 
-    const realSave = store.save.bind(store);
-    let saveCalls = 0;
-    store.save = async (record) => {
-      saveCalls += 1;
-      if (record.status === 'live_ok' && saveCalls === 1) {
-        throw new Error('simulated save failure');
+    const realTransition = store.transitionDeposit.bind(store);
+    let liveOkAttempts = 0;
+    store.transitionDeposit = async (record) => {
+      if (record.status === 'live_ok') {
+        liveOkAttempts += 1;
+        if (liveOkAttempts === 1) {
+          throw new Error('simulated save failure');
+        }
       }
-      return realSave(record);
+      return realTransition(record);
     };
 
     const first = await ensureMyRentDepositPaymentSync({
@@ -345,6 +347,99 @@ describe('ensureMyRentDepositPaymentSync', () => {
     });
     expect(second?.record.status).toBe('uncertain');
     expect(transportSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('zabranjuje demociju uncertain → pending/failed/skipped_disabled', async () => {
+    await store.claimOneShotAttempt({
+      bookingId: sampleBooking().id,
+      myrentRentId: '2521022',
+      paymentMethodId: 122675,
+      amount: 30,
+    });
+    await expect(
+      store.transitionDeposit({
+        bookingId: sampleBooking().id,
+        status: 'pending',
+        myrentRentId: '2521022',
+        paymentMethodId: 122675,
+        amount: 30,
+        error: null,
+        attemptedAt: new Date().toISOString(),
+        attemptCount: 1,
+      }),
+    ).rejects.toThrow(/illegal_deposit_transition/);
+    await expect(
+      store.transitionDeposit({
+        bookingId: sampleBooking().id,
+        status: 'failed',
+        myrentRentId: '2521022',
+        paymentMethodId: 122675,
+        amount: 30,
+        error: 'x',
+        attemptedAt: new Date().toISOString(),
+        attemptCount: 1,
+      }),
+    ).rejects.toThrow(/illegal_deposit_transition/);
+    await expect(
+      store.transitionDeposit({
+        bookingId: sampleBooking().id,
+        status: 'skipped_disabled',
+        myrentRentId: '2521022',
+        paymentMethodId: 122675,
+        amount: 30,
+        error: 'x',
+        attemptedAt: new Date().toISOString(),
+        attemptCount: 1,
+      }),
+    ).rejects.toThrow(/illegal_deposit_transition/);
+  });
+
+  it('ručni reconcile uncertain → skipped_already_paid zahtijeva token + audit; ne otključava POST', async () => {
+    await store.claimOneShotAttempt({
+      bookingId: sampleBooking().id,
+      myrentRentId: '2521022',
+      paymentMethodId: 122675,
+      amount: 30,
+    });
+    await expect(
+      store.reconcileDepositManual({
+        bookingId: sampleBooking().id,
+        toStatus: 'skipped_already_paid',
+        confirmToken: 'wrong',
+        auditNote: 'seen_in_myrent_ui',
+      }),
+    ).rejects.toThrow('missing_confirm_token');
+
+    const row = await store.reconcileDepositManual({
+      bookingId: sampleBooking().id,
+      toStatus: 'skipped_already_paid',
+      confirmToken: 'I_CONFIRM_MYRENT_PAYMENT_STATE',
+      auditNote: 'seen_in_myrent_ui',
+      myrentPaymentConfirmed: true,
+    });
+    expect(row.status).toBe('skipped_already_paid');
+    expect(row.myrentPaymentConfirmed).toBe(true);
+    expect(row.reconcileAudit).toMatch(/^MANUAL_RECONCILE\|/);
+
+    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    vi.spyOn(
+      paymentSyncConfig,
+      'isMyRentPaymentSyncLiveAllowedForBooking',
+    ).mockReturnValue(true);
+    transportSpy.mockResolvedValue({
+      ok: true,
+      mode: 'live',
+      error: null,
+      confirmedLiveSync: true,
+      uncertain: false,
+    });
+    const again = await ensureMyRentDepositPaymentSync({
+      booking: sampleBooking(),
+      myrentRentId: '2521022',
+    });
+    expect(again?.record.status).toBe('skipped_duplicate');
+    expect(transportSpy).not.toHaveBeenCalled();
   });
 
   it('Saferpay TEST blokira bez MYRENT_PAYMENT_SYNC_ON_SAFERPAY_TEST', async () => {
@@ -461,16 +556,33 @@ describe('ensureMyRentDepositPaymentSync', () => {
 
 describe('ensureMyRentDepositRefundSync', () => {
   let transportSpy: ReturnType<typeof vi.spyOn>;
+  let store: ReturnType<typeof createMemoryMyRentPaymentSyncStore>;
+  const bookingId = 'c9699632-a6b0-4d86-b861-671c64a88f79';
+
+  async function seedConfirmedDeposit(amount = 30) {
+    await store.transitionDeposit({
+      bookingId,
+      status: 'live_ok',
+      myrentRentId: '2521022',
+      paymentMethodId: 122675,
+      amount,
+      error: null,
+      attemptedAt: new Date().toISOString(),
+      attemptCount: 1,
+      myrentPaymentConfirmed: true,
+    });
+  }
 
   beforeEach(() => {
-    setMyRentPaymentSyncStoreForTests(createMemoryMyRentPaymentSyncStore());
+    store = createMemoryMyRentPaymentSyncStore();
+    setMyRentPaymentSyncStoreForTests(store);
     vi.restoreAllMocks();
     transportSpy = vi.spyOn(paymentTransport, 'transportMyRentPaymentAdd');
     delete process.env.VERCEL_ENV;
     vi.spyOn(syncStoreMod, 'getMyRentSyncStore').mockReturnValue({
       get: async () =>
         ({
-          bookingId: 'c9699632-a6b0-4d86-b861-671c64a88f79',
+          bookingId,
           status: 'live_ok',
           myrentRentId: '2521022',
           myrentRentGuid: 'g',
@@ -484,6 +596,7 @@ describe('ensureMyRentDepositRefundSync', () => {
   });
 
   it('refund live_ok s direction=0; duplicate po provider_refund_id', async () => {
+    await seedConfirmedDeposit(21);
     process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
     process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
     vi.spyOn(
@@ -499,7 +612,7 @@ describe('ensureMyRentDepositRefundSync', () => {
     });
 
     const first = await ensureMyRentDepositRefundSync({
-      bookingId: 'c9699632-a6b0-4d86-b861-671c64a88f79',
+      bookingId,
       providerRefundId: 'refund_abc',
       amountEur: 21,
       myrentRentId: '2521022',
@@ -510,7 +623,7 @@ describe('ensureMyRentDepositRefundSync', () => {
     );
 
     const second = await ensureMyRentDepositRefundSync({
-      bookingId: 'c9699632-a6b0-4d86-b861-671c64a88f79',
+      bookingId,
       providerRefundId: 'refund_abc',
       amountEur: 21,
       myrentRentId: '2521022',
@@ -522,9 +635,221 @@ describe('ensureMyRentDepositRefundSync', () => {
     ).toBe(true);
   });
 
+  it('kritično: refund bez potvrđene MyRent uplate → needs_manual, bez POST-a', async () => {
+    // skipped_already_paid BEZ myrent_payment_confirmed nije dovoljno
+    await store.transitionDeposit({
+      bookingId,
+      status: 'skipped_already_paid',
+      myrentRentId: '2521022',
+      paymentMethodId: 122675,
+      amount: 30,
+      error: null,
+      attemptedAt: new Date().toISOString(),
+      attemptCount: 1,
+      myrentPaymentConfirmed: false,
+    });
+    expect((await store.get(bookingId))?.myrentPaymentConfirmed).toBe(false);
+
+    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    vi.spyOn(
+      paymentSyncConfig,
+      'isMyRentPaymentSyncLiveAllowedForBooking',
+    ).mockReturnValue(true);
+
+    const claimBlocked = await store.claimRefundOneShotAttempt({
+      bookingId,
+      providerRefundId: 'refund_no_deposit',
+      myrentRentId: '2521022',
+      paymentMethodId: 122675,
+      amount: 10,
+    });
+    expect(claimBlocked.claimed).toBe(false);
+    expect(claimBlocked.reason).toBe('deposit_not_confirmed_in_myrent');
+
+    const result = await ensureMyRentDepositRefundSync({
+      bookingId,
+      providerRefundId: 'refund_no_deposit',
+      amountEur: 10,
+      myrentRentId: '2521022',
+    });
+    expect(result?.adminAlert?.type).toBe(
+      'myrent_payment_refund_needs_manual',
+    );
+    expect(result?.record.saferpayOk).toBe(true);
+    expect(transportSpy).not.toHaveBeenCalled();
+  });
+
+  it('višestruki djelomični refundi + uncertain ulaze u cap', async () => {
+    await seedConfirmedDeposit(30);
+    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    vi.spyOn(
+      paymentSyncConfig,
+      'isMyRentPaymentSyncLiveAllowedForBooking',
+    ).mockReturnValue(true);
+    transportSpy
+      .mockResolvedValueOnce({
+        ok: true,
+        mode: 'live',
+        error: null,
+        confirmedLiveSync: true,
+        uncertain: false,
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        mode: 'live',
+        error: 'nejasan',
+        confirmedLiveSync: false,
+        uncertain: true,
+      });
+
+    const r1 = await ensureMyRentDepositRefundSync({
+      bookingId,
+      providerRefundId: 'refund_p1',
+      amountEur: 10,
+      myrentRentId: '2521022',
+    });
+    expect(r1?.record.status).toBe('live_ok');
+
+    const r2 = await ensureMyRentDepositRefundSync({
+      bookingId,
+      providerRefundId: 'refund_p2',
+      amountEur: 15,
+      myrentRentId: '2521022',
+    });
+    expect(r2?.record.status).toBe('uncertain');
+
+    const over = await store.claimRefundOneShotAttempt({
+      bookingId,
+      providerRefundId: 'refund_p3',
+      myrentRentId: '2521022',
+      paymentMethodId: 122675,
+      amount: 6,
+    });
+    expect(over.claimed).toBe(false);
+    expect(over.reason).toBe('refund_exceeds_deposit');
+
+    const okExact = await store.claimRefundOneShotAttempt({
+      bookingId,
+      providerRefundId: 'refund_p3',
+      myrentRentId: '2521022',
+      paymentMethodId: 122675,
+      amount: 5,
+    });
+    expect(okExact.claimed).toBe(true);
+  });
+
+  it('rent_id mismatch i currency mismatch blokiraju claim', async () => {
+    await seedConfirmedDeposit(30);
+    const rentMismatch = await store.claimRefundOneShotAttempt({
+      bookingId,
+      providerRefundId: 'refund_rent',
+      myrentRentId: '9999999',
+      paymentMethodId: 122675,
+      amount: 5,
+    });
+    expect(rentMismatch.reason).toBe('rent_id_mismatch');
+
+    const currencyMismatch = await store.claimRefundOneShotAttempt({
+      bookingId,
+      providerRefundId: 'refund_cur',
+      myrentRentId: '2521022',
+      paymentMethodId: 122675,
+      amount: 5,
+      currencyId: 1,
+    });
+    expect(currencyMismatch.reason).toBe('currency_mismatch');
+  });
+
+  it('paralelni refund claim: samo jedan POST', async () => {
+    await seedConfirmedDeposit(30);
+    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    vi.spyOn(
+      paymentSyncConfig,
+      'isMyRentPaymentSyncLiveAllowedForBooking',
+    ).mockReturnValue(true);
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    transportSpy.mockImplementation(async () => {
+      await gate;
+      return {
+        ok: true,
+        mode: 'live' as const,
+        error: null,
+        confirmedLiveSync: true,
+        uncertain: false,
+      };
+    });
+
+    const p1 = ensureMyRentDepositRefundSync({
+      bookingId,
+      providerRefundId: 'refund_parallel',
+      amountEur: 10,
+      myrentRentId: '2521022',
+    });
+    await vi.waitFor(() => {
+      expect(transportSpy).toHaveBeenCalledTimes(1);
+    });
+    const p2 = ensureMyRentDepositRefundSync({
+      bookingId,
+      providerRefundId: 'refund_parallel',
+      amountEur: 10,
+      myrentRentId: '2521022',
+    });
+    release();
+    const [a, b] = await Promise.all([p1, p2]);
+    expect(transportSpy).toHaveBeenCalledTimes(1);
+    expect([a?.record.status, b?.record.status]).toEqual(
+      expect.arrayContaining(['live_ok', 'uncertain']),
+    );
+  });
+
+  it('Saferpay ok / MyRent fail → trajni uncertain + alert, bez ponovnog POST-a', async () => {
+    await seedConfirmedDeposit(21);
+    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    vi.spyOn(
+      paymentSyncConfig,
+      'isMyRentPaymentSyncLiveAllowedForBooking',
+    ).mockReturnValue(true);
+    transportSpy.mockResolvedValue({
+      ok: false,
+      mode: 'live',
+      error: 'HTTP 500',
+      confirmedLiveSync: false,
+      uncertain: true,
+    });
+
+    const first = await ensureMyRentDepositRefundSync({
+      bookingId,
+      providerRefundId: 'refund_saferpay_ok',
+      amountEur: 21,
+      myrentRentId: '2521022',
+    });
+    expect(first?.record.status).toBe('uncertain');
+    expect(first?.record.saferpayOk).toBe(true);
+    expect(first?.adminAlert?.type).toBe(
+      'myrent_payment_refund_needs_manual',
+    );
+
+    const second = await ensureMyRentDepositRefundSync({
+      bookingId,
+      providerRefundId: 'refund_saferpay_ok',
+      amountEur: 21,
+      myrentRentId: '2521022',
+    });
+    expect(second?.record.status).toBe('uncertain');
+    expect(transportSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('ne pokreće refund sync za already_fully_refunded sentinel', async () => {
     const result = await ensureMyRentDepositRefundSync({
-      bookingId: 'c9699632-a6b0-4d86-b861-671c64a88f79',
+      bookingId,
       providerRefundId: 'already_fully_refunded',
       amountEur: 21,
     });
