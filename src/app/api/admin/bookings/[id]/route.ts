@@ -17,6 +17,11 @@ import {
   isVercelPreviewEnv,
   previewWriteBlockedResponse,
 } from '@/lib/vercel-env';
+import {
+  ensureMyRentOutboundCancel,
+} from '@/modules/myrent/myrent.outbound-cancel';
+import { MYRENT_OUTBOUND_CANCEL_ADMIN_CONFIRM } from '@/modules/myrent/myrent.outbound-cancel.types';
+import { getMyRentSyncStore } from '@/modules/myrent/myrent.sync-store';
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -33,6 +38,62 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   const updates: Partial<Booking> & Record<string, unknown> = await request.json();
 
   const supabase = createServerSupabaseClient();
+
+  // Ginko → MyRent outbound cancel: sinkronizirane rezervacije ne otkazuj
+  // slijepim status=cancelled. Zahtijeva eksplicitnu potvrdu; Ginko se
+  // otkazuje tek kad je MyRent cancel potvrđen (ili nema live rent).
+  if (updates.status === 'cancelled') {
+    const sync = await getMyRentSyncStore().get(id);
+    const hasLiveRent =
+      sync?.status === 'live_ok' && Boolean(sync.myrentRentId?.trim());
+
+    if (hasLiveRent) {
+      const confirm =
+        typeof updates.confirmOutboundMyRentCancel === 'string'
+          ? updates.confirmOutboundMyRentCancel
+          : null;
+      const result = await ensureMyRentOutboundCancel({
+        bookingId: id,
+        adminConfirm: confirm,
+        dryRun: false,
+      });
+
+      const { data: booking } = await supabase
+        .from('bookings')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+
+      if (!result.ginkoCancelled) {
+        return NextResponse.json(
+          {
+            error:
+              result.adminAlert?.message ??
+              'MyRent otkazivanje nije potvrđeno — Ginko termin nije oslobođen.',
+            code: 'myrent_outbound_cancel_unconfirmed',
+            outboundCancel: {
+              status: result.record.status,
+              holdAvailability: result.record.holdAvailability,
+              myrentRentId: result.record.myrentRentId,
+              error: result.record.error,
+              adminConfirmRequired:
+                MYRENT_OUTBOUND_CANCEL_ADMIN_CONFIRM,
+            },
+            booking,
+          },
+          { status: 409 },
+        );
+      }
+
+      return NextResponse.json({
+        ...booking,
+        outboundCancel: {
+          status: result.record.status,
+          myrentCancelConfirmed: result.record.myrentCancelConfirmed,
+        },
+      });
+    }
+  }
 
   if (updates._resend_email === true) {
     const { data: booking } = await supabase.from('bookings').select('*').eq('id', id).single();

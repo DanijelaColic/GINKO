@@ -221,6 +221,32 @@ export type {
   InboundCancelSyncResult,
   RentActiveStatus,
 } from './myrent.inbound-cancel';
+
+export {
+  ensureMyRentOutboundCancel,
+  shouldHoldAvailabilityForOutbound,
+  verifyOutboundCancelRentIdentity,
+} from './myrent.outbound-cancel';
+export {
+  isMyRentOutboundCancelFeatureEnabled,
+  isMyRentOutboundCancelMethodConfirmed,
+  isMyRentOutboundCancelLiveAllowedForBooking,
+  isProtectedMyRentRentId,
+  getMyRentOutboundCancelMethod,
+  MYRENT_OUTBOUND_CANCEL_PROTECTED_RENT_IDS,
+} from './myrent.outbound-cancel-config';
+export {
+  MYRENT_OUTBOUND_CANCEL_ADMIN_CONFIRM,
+  MYRENT_OUTBOUND_CANCEL_METHOD_SEMANTICS_BLOCKER,
+} from './myrent.outbound-cancel.types';
+export type {
+  MyRentOutboundCancelRecord,
+  MyRentOutboundCancelResult,
+  MyRentOutboundCancelStatus,
+  MyRentOutboundCancelMethod,
+} from './myrent.outbound-cancel.types';
+export { scanCancelledBookingsNeedingOutboundCancel } from './myrent.outbound-cancel-reconcile';
+export type { OutboundCancelReconcileItem } from './myrent.outbound-cancel-reconcile';
 export {
   queueMyRentSyncAfterPayment,
   /** @deprecated Koristi queueMyRentSyncAfterPayment */

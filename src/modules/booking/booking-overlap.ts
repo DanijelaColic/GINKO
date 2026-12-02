@@ -2,6 +2,10 @@
 // ginko-spa-1 i ginko-spa-2 dijele MyRent object_id 7460.
 // Otkazane rezervacije nisu u constraintu. Pending s isteklim holdom jest,
 // dok cron ne postavi status cancelled.
+//
+// Outbound MyRent cancel: sinkronizirana rezervacija se NE prebacuje u
+// cancelled dok MyRent cancel nije potvrđen (holdAvailability) — time
+// overlap constraint i dalje drži termin zauzetim u Ginku.
 
 import { NextResponse } from 'next/server';
 
