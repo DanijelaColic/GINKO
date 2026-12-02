@@ -3,11 +3,17 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { isAdminAuthenticatedFromRequest } from '@/lib/admin-auth';
 import { isMyRentPricingEnabled } from '@/modules/myrent/myrent.pricing-config';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 type Params = { params: Promise<{ slug: string }> };
 
 // PATCH /api/admin/rooms/[slug] — update room base fields + translations
 export async function PATCH(request: NextRequest, { params }: Params) {
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

@@ -3,6 +3,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { isAdminAuthenticatedFromRequest } from '@/lib/admin-auth';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 // GET /api/admin/blocked-dates?room=slug  (or all if no param)
 export async function GET(request: NextRequest) {
@@ -28,6 +32,8 @@ export async function GET(request: NextRequest) {
 
 // POST /api/admin/blocked-dates — create a block
 export async function POST(request: NextRequest) {
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -55,6 +61,8 @@ export async function POST(request: NextRequest) {
 
 // DELETE /api/admin/blocked-dates — delete by id (body: { id })
 export async function DELETE(request: NextRequest) {
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

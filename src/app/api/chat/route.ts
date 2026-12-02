@@ -7,6 +7,10 @@ import {
   type ChatMatch,
 } from '@/modules/chatbot/chatbot.match';
 import { askChatLlm, isChatLlmConfigured } from '@/modules/chatbot/chatbot.llm';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 const MAX_QUESTION_LENGTH = 300;
 const RATE_WINDOW_MS = 60_000;
@@ -41,6 +45,9 @@ function matchToResponse(match: ChatMatch): ChatApiResponse {
 }
 
 export async function POST(request: NextRequest) {
+  // Preview ne zove vanjski LLM.
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (rateLimited(clientIp(request))) {
     return guestApiError('rateLimited', 429);
   }

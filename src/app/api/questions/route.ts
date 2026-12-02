@@ -2,11 +2,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sendGuestQuestionNotification } from '@/lib/email';
 import { guestApiError } from '@/lib/guest-api-error';
 import { getValidLocale } from '@/i18n/messages';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_QUESTION_LENGTH = 300;
 
 export async function POST(request: NextRequest) {
+  // Preview ne šalje mail preko produkcijskog Resenda.
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   let body: unknown;
 
   try {

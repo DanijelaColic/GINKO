@@ -13,11 +13,18 @@ import {
   isBookingOverlapConflict,
 } from '@/modules/booking/booking-overlap';
 import type { Booking } from '@/modules/booking/booking.types';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 type Params = { params: Promise<{ id: string }> };
 
 // PATCH /api/admin/bookings/[id]
 export async function PATCH(request: NextRequest, { params }: Params) {
+  // Preview: izmjena i otkazivanje rezervacije ostaju na produkciji.
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -115,6 +122,8 @@ export async function PATCH(request: NextRequest, { params }: Params) {
 // DELETE /api/admin/bookings/[id]
 // Plaćene rezervacije: nemoj hard-delete — otkaži da ostane povijest plaćanja.
 export async function DELETE(request: NextRequest, { params }: Params) {
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

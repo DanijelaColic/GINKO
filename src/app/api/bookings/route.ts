@@ -41,6 +41,10 @@ import { sendOwnerNewBookingNotification } from '@/lib/email';
 import { holdUntilFrom } from '@/modules/payments/payment-hold.policy';
 import { getValidLocale } from '@/i18n/messages';
 import { isBookingOverlapConflict } from '@/modules/booking/booking-overlap';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 // GET /api/bookings?room=slug
 // Returns booked date ranges for the calendar component (MyRent + local).
@@ -77,6 +81,9 @@ export async function GET(request: NextRequest) {
 // POST /api/bookings
 // Creates a new booking after server-side validation + overlap check
 export async function POST(request: NextRequest) {
+  // Preview dijeli produkcijsku bazu — nema inserta rezervacije.
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   try {
     const body = await request.json();
     const {

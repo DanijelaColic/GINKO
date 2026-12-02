@@ -15,6 +15,7 @@ import { syncSaferpayPayment } from '@/modules/payments/payment.service';
 import { getGuestConfirmationViewState } from '@/modules/booking/confirmation-display-state';
 import { getValidLocale } from '@/i18n/messages';
 import { localizePath } from '@/i18n/pathnames';
+import { isVercelPreviewEnv } from '@/lib/vercel-env';
 
 type Props = {
   params: Promise<{ id: string }>;
@@ -37,10 +38,11 @@ export default async function BookingConfirmationPage({ params, searchParams }: 
   const { id } = await params;
   const { token = '', payment, oid, hostedCheckoutId } = await searchParams;
 
-  // Sync Saferpay status when guest returns from Payment Page (Assert + Capture)
+  // Sync Saferpay status when guest returns from Payment Page (Assert + Capture).
+  // Preview samo prikaže stranicu; ne smije naplatiti produkcijski intent.
   const orderId = oid ?? hostedCheckoutId;
   let syncedStatus: string | null = null;
-  if (orderId) {
+  if (orderId && !isVercelPreviewEnv()) {
     try {
       syncedStatus = await syncSaferpayPayment(orderId);
     } catch (err) {

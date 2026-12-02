@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { isAdminAuthenticatedFromRequest } from '@/lib/admin-auth';
 import { rooms as staticRooms } from '@/modules/rooms/rooms.config';
+import { isVercelPreviewEnv, previewWriteBlockedResponse } from '@/lib/vercel-env';
 
 // GET — list all mappings, auto-creating records for any room without one
 export async function GET(request: NextRequest) {
@@ -14,18 +15,20 @@ export async function GET(request: NextRequest) {
 
   const supabase = createServerSupabaseClient();
 
-  // Ensure every room has a mapping row
-  for (const room of staticRooms) {
-    const { data: existing } = await supabase
-      .from('room_channel_mappings')
-      .select('id')
-      .eq('room_slug', room.slug)
-      .single();
-
-    if (!existing) {
-      await supabase
+  // Preview samo čita. Auto-insert bi pisao u produkcijske channel mappinge.
+  if (!isVercelPreviewEnv()) {
+    for (const room of staticRooms) {
+      const { data: existing } = await supabase
         .from('room_channel_mappings')
-        .insert({ room_slug: room.slug });
+        .select('id')
+        .eq('room_slug', room.slug)
+        .single();
+
+      if (!existing) {
+        await supabase
+          .from('room_channel_mappings')
+          .insert({ room_slug: room.slug });
+      }
     }
   }
 
@@ -40,6 +43,8 @@ export async function GET(request: NextRequest) {
 
 // PATCH — update import URL or sync_enabled for a room
 export async function PATCH(request: NextRequest) {
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

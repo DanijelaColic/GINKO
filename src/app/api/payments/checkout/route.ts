@@ -15,8 +15,15 @@ import { createCheckoutSession, PaymentCheckoutRejectedError } from '@/modules/p
 import { eurToCents } from '@/modules/payments/payment.types';
 import { getSiteUrl } from '@/lib/siteUrl';
 import { getValidLocale } from '@/i18n/messages';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 export async function POST(request: NextRequest) {
+  // Preview: bez PaymentPage Initialize i bez payment intenta.
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   try {
     const { bookingId, token, paymentType = 'deposit' } = (await request.json()) as {
       bookingId?: string;
