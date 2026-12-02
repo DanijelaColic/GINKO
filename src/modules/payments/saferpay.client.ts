@@ -60,12 +60,26 @@ export class SaferpayApiError extends Error {
   }
 }
 
-function buildRequestHeader(customerId: string) {
+export type SaferpayRequestOptions = {
+  /**
+   * Merchant RequestId. Saferpay docs: NIJE idempotency key — samo debug /
+   * RetryIndicator praćenje. Za refund koristimo trajni operation_id.
+   */
+  requestId?: string;
+  /** 0–9; povećati samo pri ručnom RETRY/RETRY_LATER (mi ne auto-retryamo refund). */
+  retryIndicator?: number;
+};
+
+function buildRequestHeader(
+  customerId: string,
+  opts?: SaferpayRequestOptions,
+) {
+  const retry = opts?.retryIndicator ?? 0;
   return {
     SpecVersion: SAFERPAY_SPEC_VERSION,
     CustomerId: customerId,
-    RequestId: crypto.randomUUID(),
-    RetryIndicator: 0,
+    RequestId: opts?.requestId ?? crypto.randomUUID(),
+    RetryIndicator: Math.min(9, Math.max(0, retry)),
     ClientInfo: {
       ShopInfo: 'Ginko Sobe',
       OsInfo: 'Node.js',
@@ -76,12 +90,13 @@ function buildRequestHeader(customerId: string) {
 export async function saferpayRequest<TResponse>(
   path: string,
   body: Record<string, unknown>,
+  opts?: SaferpayRequestOptions,
 ): Promise<TResponse> {
   const config = getSaferpayConfig();
   const url = `${config.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
 
   const payload = {
-    RequestHeader: buildRequestHeader(config.customerId),
+    RequestHeader: buildRequestHeader(config.customerId, opts),
     ...body,
   };
 
