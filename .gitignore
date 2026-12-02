@@ -38,3 +38,6 @@ cron-secret.local.tmp
 
 # Supabase CLI temp
 supabase/.temp/
+
+# Local isolated Postgres concurrency harness
+.local-pg/

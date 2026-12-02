@@ -127,6 +127,56 @@ export type {
 } from './myrent.types';
 
 export {
+  explainMyRentPaymentSyncBlocked,
+  getMyRentSaferpayPaymentMethodId,
+  isMyRentPaymentSyncFeatureEnabled,
+  isMyRentPaymentSyncLiveAllowedForBooking,
+  MYRENT_PRODUCTION_PAYMENT_SYNC_CONFIRM_TOKEN,
+  MYRENT_TEST_PAYMENT_SYNC_CONFIRM_TOKEN,
+  MYRENT_CONFIRMED_SAFERPAY_PAYMENT_METHOD_ID,
+} from './myrent.payment-sync-config';
+
+export {
+  ensureMyRentDepositPaymentSync,
+  isMyRentPaymentSyncBlocked,
+} from './myrent.payment-sync';
+export {
+  ensureMyRentDepositRefundSync,
+  isMyRentPaymentRefundSyncBlocked,
+  queueMyRentRefundSyncAfterSaferpay,
+} from './myrent.payment-refund-sync';
+export type {
+  MyRentPaymentSyncRecord,
+  MyRentPaymentSyncResult,
+  MyRentPaymentSyncStatus,
+  MyRentPaymentAddPayload,
+  MyRentPaymentRefundSyncRecord,
+  MyRentPaymentRefundSyncResult,
+  MyRentPaymentRefundSyncStatus,
+} from './myrent.payment-sync.types';
+export {
+  MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER,
+  MYRENT_PAYMENT_MANUAL_RECONCILE_CONFIRM,
+} from './myrent.payment-sync.types';
+export {
+  buildMyRentPaymentAddRequestBody,
+  executeLiveMyRentPaymentAdd,
+  normalizeMyRentPaymentAmount,
+  parseMyRentPaymentAddResponse,
+  transportMyRentPaymentAdd,
+} from './myrent.payment-transport';
+export {
+  getMyRentPaymentSyncStore,
+  setMyRentPaymentSyncStoreForTests,
+  createMemoryMyRentPaymentSyncStore,
+} from './myrent.payment-sync-store';
+export {
+  fetchMyRentAdvancePaidFlag,
+  fetchMyRentRentPaymentEvidence,
+} from './myrent.rent-deposit-read';
+export type { MyRentRentPaymentEvidence } from './myrent.rent-deposit-read';
+
+export {
   getMyRentWriteConfig,
   getMyRentLiveWriteAllowlist,
   getMyRentTestLiveSiteHosts,

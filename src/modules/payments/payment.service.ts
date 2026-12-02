@@ -32,6 +32,7 @@ import { toSaferpayLanguageCode } from '@/lib/bookingConfirmation';
 import { notifyGuestBookingConfirmed } from '@/lib/email';
 import { recheckAvailabilityBeforeBookingConfirm } from '@/modules/booking/availability.service';
 import { queueMyRentSyncAfterPayment } from '@/modules/myrent/myrent.booking-sync-hook';
+import { queueMyRentRefundSyncAfterSaferpay } from '@/modules/myrent/myrent.payment-refund-sync';
 import { formatSafeErrorMessage } from './safe-error';
 import { createSupabasePaymentLock } from './payment-hold.supabase-lock';
 import { startLockedCheckout } from './payment-hold.checkout';
@@ -748,6 +749,13 @@ export async function issueRefund(input: RefundInput): Promise<RefundResult> {
   if (record.booking_id && isFullRefund) {
     await updateBookingPaymentState(record.booking_id, { depositPaid: false });
   }
+
+  // MyRent refund evidencija tek NAKON potvrđenog Saferpay refunda (ne na cancel).
+  await queueMyRentRefundSyncAfterSaferpay({
+    bookingId: record.booking_id,
+    providerRefundId: refundTxId,
+    amountCents: refundAmount,
+  });
 
   return {
     providerRefundId: refundTxId,
