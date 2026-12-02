@@ -37,3 +37,40 @@ export type MyRentPaymentAddPayload = {
   paid: 'Y' | 'N';
   price_with_tax?: 'Y' | 'N';
 };
+
+export type MyRentPaymentRefundSyncStatus =
+  | 'pending'
+  | 'live_ok'
+  | 'skipped_disabled'
+  | 'skipped_duplicate'
+  | 'uncertain'
+  | 'failed';
+
+export type MyRentPaymentRefundSyncRecord = {
+  bookingId: string;
+  providerRefundId: string;
+  status: MyRentPaymentRefundSyncStatus;
+  myrentRentId: string;
+  paymentMethodId: number;
+  amount: number;
+  error: string | null;
+  attemptedAt: string;
+  attemptCount: number;
+};
+
+export type MyRentPaymentRefundSyncResult = {
+  record: MyRentPaymentRefundSyncRecord;
+  adminAlert: {
+    type: 'myrent_payment_refund_sync_uncertain';
+    bookingId: string;
+    providerRefundId: string;
+    message: string;
+  } | null;
+};
+
+/**
+ * MyRent Add Payment docs tipiziraju `price` kao int32.
+ * Decimalni format (npr. 21.50) nije nedvosmisleno dokumentiran → blocker.
+ */
+export const MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER =
+  'myrent_payment_amount_decimal_undocumented';

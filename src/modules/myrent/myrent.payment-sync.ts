@@ -1,5 +1,6 @@
 /**
  * Orkestracija MyRent payment_add nakon uspješnog rent_add (live_ok).
+ * One-shot claim PRIJE HTTP-a. in_advance_paid nije razlog za skip.
  */
 
 import type { BookingForMyRentSync } from './myrent.booking-payload';
@@ -14,8 +15,11 @@ import type {
   MyRentPaymentSyncResult,
 } from './myrent.payment-sync.types';
 import { getMyRentPaymentSyncStore } from './myrent.payment-sync-store';
-import { transportMyRentPaymentAdd } from './myrent.payment-transport';
-import { fetchMyRentAdvancePaidFlag } from './myrent.rent-deposit-read';
+import {
+  normalizeMyRentPaymentAmount,
+  transportMyRentPaymentAdd,
+} from './myrent.payment-transport';
+import { fetchMyRentRentPaymentEvidence } from './myrent.rent-deposit-read';
 
 export type EnsureMyRentPaymentSyncInput = {
   booking: BookingForMyRentSync;
@@ -53,6 +57,52 @@ export function isMyRentPaymentSyncBlocked(
     };
   }
   return { blocked: false, reason: null };
+}
+
+async function saveLiveOkOrUncertain(params: {
+  bookingId: string;
+  myrentRentId: string;
+  paymentMethodId: number;
+  amount: number;
+  attemptCount: number;
+  now: string;
+}): Promise<MyRentPaymentSyncResult> {
+  const store = getMyRentPaymentSyncStore();
+  const liveOk: MyRentPaymentSyncRecord = {
+    bookingId: params.bookingId,
+    status: 'live_ok',
+    myrentRentId: params.myrentRentId,
+    paymentMethodId: params.paymentMethodId,
+    amount: params.amount,
+    error: null,
+    attemptedAt: params.now,
+    attemptCount: params.attemptCount,
+  };
+  try {
+    await store.save(liveOk);
+    return toResult(liveOk, null);
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : 'save_failed_after_confirmed_payment_add';
+    const uncertain: MyRentPaymentSyncRecord = {
+      bookingId: params.bookingId,
+      status: 'uncertain',
+      myrentRentId: params.myrentRentId,
+      paymentMethodId: params.paymentMethodId,
+      amount: params.amount,
+      error: `save_failed_after_live_ok: ${message}`.slice(0, 500),
+      attemptedAt: params.now,
+      attemptCount: params.attemptCount,
+    };
+    await store.save(uncertain).catch(() => undefined);
+    return toResult(uncertain, {
+      type: 'myrent_payment_sync_uncertain',
+      bookingId: params.bookingId,
+      message: uncertain.error!,
+    });
+  }
 }
 
 /**
@@ -138,17 +188,15 @@ export async function ensureMyRentDepositPaymentSync(
     return toResult(record, null);
   }
 
-  const advancePaid = await fetchMyRentAdvancePaidFlag({
-    rentGuid: myrentRentGuid,
-  });
-  if (advancePaid === 'Y') {
+  const amountCheck = normalizeMyRentPaymentAmount(Number(booking.deposit));
+  if (!amountCheck.ok) {
     const record: MyRentPaymentSyncRecord = {
       bookingId: booking.id,
-      status: 'skipped_already_paid',
+      status: 'failed',
       myrentRentId,
       paymentMethodId: methodId,
       amount: Number(booking.deposit),
-      error: null,
+      error: amountCheck.error,
       attemptedAt: now,
       attemptCount: existing?.attemptCount ?? 0,
     };
@@ -156,18 +204,35 @@ export async function ensureMyRentDepositPaymentSync(
     return toResult(record, null);
   }
 
-  const lock = await store.tryAcquireLock({
+  // Read-only signal — nikad samostalan razlog za skip.
+  // Ako kasnije rent_get dobije payments[], hasConfirmedRecordedPayment će biti true.
+  const evidence = await fetchMyRentRentPaymentEvidence({
+    rentGuid: myrentRentGuid,
+  });
+  if (evidence?.hasConfirmedRecordedPayment === true) {
+    const record = await store.markAlreadyPaidManual({
+      bookingId: booking.id,
+      myrentRentId,
+      paymentMethodId: methodId,
+      amount: amountCheck.amount,
+      note: 'confirmed_recorded_payment_from_rent_get',
+    });
+    return toResult(record, null);
+  }
+
+  const claim = await store.claimOneShotAttempt({
     bookingId: booking.id,
     myrentRentId,
     paymentMethodId: methodId,
-    amount: Number(booking.deposit),
+    amount: amountCheck.amount,
+    claimError: `MYRENT_PAYMENT_ONE_SHOT_CLAIM|${now}|${booking.id}`,
   });
 
-  if (!lock.acquired) {
-    if (lock.reason === 'already_synced' && lock.existing) {
+  if (!claim.claimed) {
+    if (claim.reason === 'already_synced' && claim.existing) {
       return toResult(
         {
-          ...lock.existing,
+          ...claim.existing,
           status: 'skipped_duplicate',
           error: null,
           attemptedAt: now,
@@ -175,66 +240,73 @@ export async function ensureMyRentDepositPaymentSync(
         null,
       );
     }
-    if (lock.reason === 'uncertain' && lock.existing) {
-      return toResult(lock.existing, null);
+    if (claim.reason === 'already_claimed' && claim.existing) {
+      return toResult(claim.existing, null);
     }
     return null;
   }
 
-  try {
-    const transport = await transportMyRentPaymentAdd({
+  const attemptCount = claim.existing?.attemptCount ?? 1;
+
+  const transport = await transportMyRentPaymentAdd({
+    bookingId: booking.id,
+    myrentRentId,
+    depositAmount: amountCheck.amount,
+    direction: 1,
+  });
+
+  if (transport.ok && transport.confirmedLiveSync) {
+    return saveLiveOkOrUncertain({
       bookingId: booking.id,
       myrentRentId,
-      depositAmount: Number(booking.deposit),
+      paymentMethodId: methodId,
+      amount: amountCheck.amount,
+      attemptCount,
+      now,
     });
+  }
 
-    if (transport.ok && transport.confirmedLiveSync) {
-      const record: MyRentPaymentSyncRecord = {
-        bookingId: booking.id,
-        status: 'live_ok',
-        myrentRentId,
-        paymentMethodId: methodId,
-        amount: Number(booking.deposit),
-        error: null,
-        attemptedAt: now,
-        attemptCount: (lock.existing?.attemptCount ?? 0) + 1,
-      };
-      await store.save(record);
-      return toResult(record, null);
-    }
-
-    if (transport.uncertain) {
-      const record: MyRentPaymentSyncRecord = {
-        bookingId: booking.id,
-        status: 'uncertain',
-        myrentRentId,
-        paymentMethodId: methodId,
-        amount: Number(booking.deposit),
-        error: transport.error ?? 'payment_add nejasan',
-        attemptedAt: now,
-        attemptCount: (lock.existing?.attemptCount ?? 0) + 1,
-      };
-      await store.save(record);
-      return toResult(record, {
-        type: 'myrent_payment_sync_uncertain',
-        bookingId: booking.id,
-        message: record.error!,
-      });
-    }
-
+  // Nakon claima: ostani uncertain osim ako request nije poslan (tada failed).
+  if (transport.requestNotSent) {
     const record: MyRentPaymentSyncRecord = {
       bookingId: booking.id,
       status: 'failed',
       myrentRentId,
       paymentMethodId: methodId,
-      amount: Number(booking.deposit),
-      error: transport.error ?? 'payment_add nije uspio',
+      amount: amountCheck.amount,
+      error: transport.error ?? 'payment_add nije poslan',
       attemptedAt: now,
-      attemptCount: (lock.existing?.attemptCount ?? 0) + 1,
+      attemptCount,
     };
-    await store.save(record);
-    return toResult(record, null);
-  } finally {
-    await store.releaseLock(booking.id).catch(() => undefined);
+    // Claim je već uncertain — ostavi uncertain da spriječi auto-resend nakon claima.
+    // Izuzetak: requestNotSent prije HTTP-a, ali claim je potrošen → uncertain (kao rent sync).
+    const uncertain: MyRentPaymentSyncRecord = {
+      ...record,
+      status: 'uncertain',
+      error: `claimed_but_request_not_sent: ${record.error}`.slice(0, 500),
+    };
+    await store.save(uncertain);
+    return toResult(uncertain, {
+      type: 'myrent_payment_sync_uncertain',
+      bookingId: booking.id,
+      message: uncertain.error!,
+    });
   }
+
+  const record: MyRentPaymentSyncRecord = {
+    bookingId: booking.id,
+    status: 'uncertain',
+    myrentRentId,
+    paymentMethodId: methodId,
+    amount: amountCheck.amount,
+    error: transport.error ?? 'payment_add nejasan / nepoznat ishod',
+    attemptedAt: now,
+    attemptCount,
+  };
+  await store.save(record);
+  return toResult(record, {
+    type: 'myrent_payment_sync_uncertain',
+    bookingId: booking.id,
+    message: record.error!,
+  });
 }

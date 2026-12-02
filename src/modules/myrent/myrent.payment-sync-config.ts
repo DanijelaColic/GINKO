@@ -1,8 +1,10 @@
 /**
- * Gate za MyRent payment_add (depozit).
+ * Gate za MyRent payment_add (depozit / refund).
  * Default: isključeno. TEST Saferpay zahtijeva zasebnu potvrdu.
+ * Vercel Preview nikad ne smije slati stvarne payment_add zahtjeve.
  */
 
+import { isVercelPreviewEnv } from '@/lib/vercel-env';
 import {
   getMyRentWriteConfig,
   isMyRentLiveWriteAllowedForBooking,
@@ -61,10 +63,12 @@ function isProductionPaymentSyncExplicitlyAllowed(): boolean {
 /**
  * Smije li se poslati stvarni HTTP payment_add za ovaj booking?
  * Zahtijeva: feature flag, payment method ID, rent write gate + scope potvrdu.
+ * Preview deployment: uvijek false.
  */
 export function isMyRentPaymentSyncLiveAllowedForBooking(
   bookingId: string,
 ): boolean {
+  if (isVercelPreviewEnv()) return false;
   if (!isMyRentPaymentSyncFeatureEnabled()) return false;
   if (getMyRentSaferpayPaymentMethodId() == null) return false;
   if (!isMyRentLiveWriteAllowedForBooking(bookingId)) return false;
@@ -88,11 +92,13 @@ export type MyRentPaymentSyncSkipReason =
   | 'missing_method_id'
   | 'rent_gate_closed'
   | 'saferpay_test_blocked'
-  | 'missing_confirm';
+  | 'missing_confirm'
+  | 'preview_blocked';
 
 export function explainMyRentPaymentSyncBlocked(
   bookingId: string,
 ): MyRentPaymentSyncSkipReason {
+  if (isVercelPreviewEnv()) return 'preview_blocked';
   if (!isMyRentPaymentSyncFeatureEnabled()) return 'disabled';
   if (getMyRentSaferpayPaymentMethodId() == null) return 'missing_method_id';
   if (!isMyRentLiveWriteAllowedForBooking(bookingId)) return 'rent_gate_closed';

@@ -139,15 +139,25 @@ export {
   ensureMyRentDepositPaymentSync,
   isMyRentPaymentSyncBlocked,
 } from './myrent.payment-sync';
+export {
+  ensureMyRentDepositRefundSync,
+  isMyRentPaymentRefundSyncBlocked,
+  queueMyRentRefundSyncAfterSaferpay,
+} from './myrent.payment-refund-sync';
 export type {
   MyRentPaymentSyncRecord,
   MyRentPaymentSyncResult,
   MyRentPaymentSyncStatus,
   MyRentPaymentAddPayload,
+  MyRentPaymentRefundSyncRecord,
+  MyRentPaymentRefundSyncResult,
+  MyRentPaymentRefundSyncStatus,
 } from './myrent.payment-sync.types';
+export { MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER } from './myrent.payment-sync.types';
 export {
   buildMyRentPaymentAddRequestBody,
   executeLiveMyRentPaymentAdd,
+  normalizeMyRentPaymentAmount,
   parseMyRentPaymentAddResponse,
   transportMyRentPaymentAdd,
 } from './myrent.payment-transport';
@@ -156,7 +166,11 @@ export {
   setMyRentPaymentSyncStoreForTests,
   createMemoryMyRentPaymentSyncStore,
 } from './myrent.payment-sync-store';
-export { fetchMyRentAdvancePaidFlag } from './myrent.rent-deposit-read';
+export {
+  fetchMyRentAdvancePaidFlag,
+  fetchMyRentRentPaymentEvidence,
+} from './myrent.rent-deposit-read';
+export type { MyRentRentPaymentEvidence } from './myrent.rent-deposit-read';
 
 export {
   getMyRentWriteConfig,

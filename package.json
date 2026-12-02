@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "myrent:one-shot": "npx --yes tsx --env-file=.env.local scripts/myrent-one-shot-live.ts"
+    "myrent:one-shot": "npx --yes tsx --env-file=.env.local scripts/myrent-one-shot-live.ts",
+    "myrent:payment-one-shot": "npx --yes tsx --env-file=.env.local scripts/myrent-payment-one-shot.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.106.2",
