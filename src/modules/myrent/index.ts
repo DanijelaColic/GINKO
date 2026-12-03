@@ -222,6 +222,27 @@ export type {
   RentActiveStatus,
 } from './myrent.inbound-cancel';
 export {
+  parseMyRentIsoDate,
+  parseMyRentObjectId,
+  parseMyRentRentSnapshot,
+  fetchMyRentRentSnapshot,
+} from './myrent.inbound-rent-snapshot';
+export type { MyRentRentSnapshot } from './myrent.inbound-rent-snapshot';
+export {
+  decideInboundStay,
+  resolveInboundRoomSlug,
+  isValidStayRange,
+  applyInboundStayDecision,
+  stayIssueFromOutcome,
+} from './myrent.inbound-stay';
+export type {
+  InboundStayCandidate,
+  InboundStayAction,
+  MyRentInboundStayOutcome,
+} from './myrent.inbound-stay';
+export { runMyRentInboundSync } from './myrent.inbound-sync';
+export type { InboundSyncResult } from './myrent.inbound-sync';
+export {
   queueMyRentSyncAfterPayment,
   /** @deprecated Koristi queueMyRentSyncAfterPayment */
   queueMyRentSyncAfterPayment as voidMyRentSyncAfterPayment,
