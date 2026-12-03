@@ -102,8 +102,10 @@ describe('parseMyRentPaymentAddResponse', () => {
 });
 
 describe('ensureMyRentDepositPaymentSync', () => {
-  let transportSpy: ReturnType<typeof vi.spyOn>;
-  let evidenceSpy: ReturnType<typeof vi.spyOn>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let transportSpy: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let evidenceSpy: any;
   let store: ReturnType<typeof createMemoryMyRentPaymentSyncStore>;
 
   beforeEach(() => {
@@ -555,7 +557,8 @@ describe('ensureMyRentDepositPaymentSync', () => {
 });
 
 describe('ensureMyRentDepositRefundSync', () => {
-  let transportSpy: ReturnType<typeof vi.spyOn>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let transportSpy: any;
   let store: ReturnType<typeof createMemoryMyRentPaymentSyncStore>;
   const bookingId = 'c9699632-a6b0-4d86-b861-671c64a88f79';
 

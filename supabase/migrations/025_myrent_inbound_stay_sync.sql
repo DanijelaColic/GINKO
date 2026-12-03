@@ -48,6 +48,11 @@ comment on table public.myrent_inbound_stay_audit is
 
 alter table public.myrent_inbound_stay_audit enable row level security;
 
+-- Eksplicitne dozvole (isti pattern kao 020/022): bez policyja + revoke s
+-- public/anon/authenticated. service_role zaobilazi RLS i smije CRUD.
+revoke all on table public.myrent_inbound_stay_audit from public, anon, authenticated;
+grant all on table public.myrent_inbound_stay_audit to service_role;
+
 -- Trajni signal za admin / cron (ne mijenja bookings)
 alter table public.myrent_booking_sync
   add column if not exists stay_sync_issue text;

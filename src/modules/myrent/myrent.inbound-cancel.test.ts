@@ -265,14 +265,24 @@ describe('runMyRentInboundCancelSync', () => {
   });
 
   it('ne poziva refund ni payment API (samo cancel callback)', async () => {
-    const cancel = vi.fn(async () => 'cancelled' as const);
+    const cancel = vi.fn(
+      async (_params: {
+        bookingId: string;
+        myrentRentId: string;
+        myrentRentGuid: string | null;
+        reason: string;
+      }) => 'cancelled' as const,
+    );
     await runMyRentInboundCancelSync({
       listCandidates: async () => [candidate],
       fetchRentActive: async () => 'N',
       cancelBookingIfConfirmed: cancel,
     });
-    expect(cancel.mock.calls[0]?.[0]).not.toHaveProperty('refund');
-    expect(Object.keys(cancel.mock.calls[0]?.[0] ?? {})).toEqual([
+    expect(cancel).toHaveBeenCalled();
+    const cancelArg = cancel.mock.calls.at(0)?.[0];
+    expect(cancelArg).toBeDefined();
+    expect(cancelArg).not.toHaveProperty('refund');
+    expect(Object.keys(cancelArg ?? {})).toEqual([
       'bookingId',
       'myrentRentId',
       'myrentRentGuid',

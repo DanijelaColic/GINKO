@@ -339,6 +339,92 @@ describe('applyInboundStayDecision', () => {
     expect(applyStayUpdate).not.toHaveBeenCalled();
     expect(recordSkip).toHaveBeenCalled();
   });
+
+  it('zastarjeli kandidat / paralelni update → skipped_unchanged', async () => {
+    const applyStayUpdate = vi.fn(async () => ({
+      outcome: 'skipped_unchanged' as const,
+    }));
+    const action = await applyInboundStayDecision({
+      candidate: baseCandidate,
+      snapshot: snap({ checkIn: '2027-02-01', checkOut: '2027-02-03' }),
+      deps: {
+        applyStayUpdate,
+        recordSkip: async () => undefined,
+        clearStayIssue: async () => undefined,
+      },
+    });
+    expect(action.outcome).toBe('skipped_unchanged');
+    expect(applyStayUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('atomski update šalje samo stay polja (bez payment/deposit)', async () => {
+    const applyStayUpdate = vi.fn(async (params) => {
+      expect(Object.keys(params).sort()).toEqual([
+        'candidate',
+        'checkIn',
+        'checkOut',
+        'objectId',
+        'roomSlug',
+      ]);
+      expect(params).not.toHaveProperty('deposit');
+      expect(params).not.toHaveProperty('depositPaid');
+      expect(params).not.toHaveProperty('totalPrice');
+      expect(params).not.toHaveProperty('paymentIntentId');
+      return { outcome: 'updated' as const };
+    });
+    await applyInboundStayDecision({
+      candidate: baseCandidate,
+      snapshot: snap({
+        checkIn: '2027-02-01',
+        checkOut: '2027-02-03',
+        objectId: 16578,
+      }),
+      deps: {
+        applyStayUpdate,
+        recordSkip: async () => undefined,
+        clearStayIssue: async () => undefined,
+      },
+    });
+    expect(applyStayUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        checkIn: '2027-02-01',
+        checkOut: '2027-02-03',
+        roomSlug: 'ginko-2',
+      }),
+    );
+  });
+
+  it('paralelni zahtjevi: jedan updated, drugi skipped_unchanged', async () => {
+    let firstDone = false;
+    const applyStayUpdate = vi.fn(async () => {
+      if (!firstDone) {
+        firstDone = true;
+        return { outcome: 'updated' as const };
+      }
+      return { outcome: 'skipped_unchanged' as const };
+    });
+    const deps = {
+      applyStayUpdate,
+      recordSkip: async () => undefined,
+      clearStayIssue: async () => undefined,
+      markStayIssue: async () => undefined,
+    };
+    const [a, b] = await Promise.all([
+      applyInboundStayDecision({
+        candidate: baseCandidate,
+        snapshot: snap({ checkIn: '2027-03-01', checkOut: '2027-03-03' }),
+        deps,
+      }),
+      applyInboundStayDecision({
+        candidate: baseCandidate,
+        snapshot: snap({ checkIn: '2027-03-01', checkOut: '2027-03-03' }),
+        deps,
+      }),
+    ]);
+    const outcomes = [a.outcome, b.outcome].sort();
+    expect(outcomes).toEqual(['skipped_unchanged', 'updated']);
+    expect(applyStayUpdate).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('runMyRentInboundSync — jedan snapshot', () => {
