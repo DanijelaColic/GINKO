@@ -44,6 +44,7 @@ import { DEPOSIT_PERCENT, bookingReference } from '@/modules/booking/booking.con
 import type { Booking } from '@/modules/booking/booking.types';
 import BookingTimeline from './BookingTimeline';
 import MyRentSyncIssuesBanner from './MyRentSyncIssuesBanner';
+import PaymentHoldAlertsBanner from './PaymentHoldAlertsBanner';
 import { ToastContainer, type ToastItem } from './Toast';
 import {
   bookingPaymentAdminLabel,
@@ -214,7 +215,9 @@ export default function AdminBookings() {
       else if ('deposit_paid' in updates)
         showToast(updates.deposit_paid ? 'Depozit označen kao plaćen' : 'Depozit označen kao neplaćen');
     } else {
-      showToast('Greška pri ažuriranju', 'error');
+      // API vraća tekst preklapanja; generički toast bi sakrio razlog odbijanja.
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      showToast(data?.error ?? 'Greška pri ažuriranju', 'error');
     }
     await fetchBookings();
     setActionLoading(null);
@@ -567,6 +570,8 @@ export default function AdminBookings() {
             </div>
           </div>
         )}
+
+        <PaymentHoldAlertsBanner />
 
         {/* MyRent: rezervacije koje nisu live-sinkronizirane (mock ≠ uspjeh) */}
         <MyRentSyncIssuesBanner />

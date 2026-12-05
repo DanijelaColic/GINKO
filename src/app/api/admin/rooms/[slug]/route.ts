@@ -2,11 +2,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { isAdminAuthenticatedFromRequest } from '@/lib/admin-auth';
+import { isMyRentPricingEnabled } from '@/modules/myrent/myrent.pricing-config';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 type Params = { params: Promise<{ slug: string }> };
 
 // PATCH /api/admin/rooms/[slug] — update room base fields + translations
 export async function PATCH(request: NextRequest, { params }: Params) {
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -24,6 +31,20 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     amenities,
     translations, // { hr: { name, tagline, description }, en: {...}, cs: {...} }
   } = body;
+
+  // MyRent SoT — ne dopusti izmjenu Ginko osnovnih/sezonskih cijena sobe
+  if (
+    isMyRentPricingEnabled() &&
+    (price_off_season !== undefined || price_high_season !== undefined)
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          'Cijene smještaja uređuju se u MyRent sustavu. Ginko administracija ne mijenja osnovne cijene.',
+      },
+      { status: 403 },
+    );
+  }
 
   const supabase = createServerSupabaseClient();
 

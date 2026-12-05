@@ -3,6 +3,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { isAdminAuthenticatedFromRequest } from '@/lib/admin-auth';
+import { isMyRentPricingEnabled } from '@/modules/myrent/myrent.pricing-config';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
+
+function myRentPricingWriteBlocked() {
+  if (!isMyRentPricingEnabled()) return null;
+  return NextResponse.json(
+    {
+      error:
+        'Cijene smještaja i sezonske cijene uređuju se u MyRent sustavu.',
+    },
+    { status: 403 },
+  );
+}
 
 // GET /api/admin/pricing?room=slug
 export async function GET(request: NextRequest) {
@@ -28,9 +44,14 @@ export async function GET(request: NextRequest) {
 
 // POST /api/admin/pricing — add seasonal rate
 export async function POST(request: NextRequest) {
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+
+  const blocked = myRentPricingWriteBlocked();
+  if (blocked) return blocked;
 
   const { room_slug, valid_from, valid_to, price_per_night, label } = await request.json();
 
@@ -62,9 +83,14 @@ export async function POST(request: NextRequest) {
 
 // DELETE /api/admin/pricing — delete by id
 export async function DELETE(request: NextRequest) {
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+
+  const blocked = myRentPricingWriteBlocked();
+  if (blocked) return blocked;
 
   const { id } = await request.json();
   if (!id) return NextResponse.json({ error: 'Nedostaje id' }, { status: 400 });

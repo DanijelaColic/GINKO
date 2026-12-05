@@ -8,12 +8,23 @@ import { parseLocalDate, diffDays, calculatePrice } from '@/modules/booking/date
 import { sendConfirmationEmail, notifyGuestBookingConfirmed, bookingRowToEmailData } from '@/lib/email';
 import { createBookingViewToken, getBookingConfirmationUrlFromRequest } from '@/lib/bookingConfirmation';
 import { checkBookingHardDeleteAllowed } from '@/modules/booking/booking-delete-policy';
+import {
+  bookingOverlapConflictResponse,
+  isBookingOverlapConflict,
+} from '@/modules/booking/booking-overlap';
 import type { Booking } from '@/modules/booking/booking.types';
+import {
+  isVercelPreviewEnv,
+  previewWriteBlockedResponse,
+} from '@/lib/vercel-env';
 
 type Params = { params: Promise<{ id: string }> };
 
 // PATCH /api/admin/bookings/[id]
 export async function PATCH(request: NextRequest, { params }: Params) {
+  // Preview: izmjena i otkazivanje rezervacije ostaju na produkciji.
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -88,7 +99,11 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     .select()
     .single();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) {
+    // Promjena datuma ili statusa u pending/confirmed može sudariti tuđu aktivnu rezervaciju.
+    if (isBookingOverlapConflict(error)) return bookingOverlapConflictResponse();
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
 
   // Bankovna uplata: gost prima potvrdu kad admin označi depozit kao plaćen
   if (
@@ -107,6 +122,8 @@ export async function PATCH(request: NextRequest, { params }: Params) {
 // DELETE /api/admin/bookings/[id]
 // Plaćene rezervacije: nemoj hard-delete — otkaži da ostane povijest plaćanja.
 export async function DELETE(request: NextRequest, { params }: Params) {
+  if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
   if (!(await isAdminAuthenticatedFromRequest(request))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

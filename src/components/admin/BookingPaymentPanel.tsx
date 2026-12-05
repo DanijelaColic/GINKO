@@ -62,11 +62,13 @@ export default function BookingPaymentPanel({ bookingId, depositEur }: Props) {
   const [generatedUrl, setGeneratedUrl] = useState<string | null>(null);
   const [copyFeedback, setCopyFeedback] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Refund state
+  // Refund state (refunding + inFlightOperationId štite od dvostrukog klika)
   const [showRefund, setShowRefund] = useState(false);
   const [refundAmount, setRefundAmount] = useState('');
   const [refunding, setRefunding] = useState(false);
   const [refundResult, setRefundResult] = useState<string | null>(null);
+  const [refundWarning, setRefundWarning] = useState<string | null>(null);
+  const [inFlightOperationId, setInFlightOperationId] = useState<string | null>(null);
 
   const fetchPayment = useCallback(async () => {
     setLoading(true);
@@ -109,30 +111,70 @@ export default function BookingPaymentPanel({ bookingId, depositEur }: Props) {
   };
 
   const handleRefund = async () => {
-    if (!record) return;
+    if (!record || refunding || inFlightOperationId) return;
     setRefunding(true);
     setRefundResult(null);
+    setRefundWarning(null);
     setError(null);
 
+    // Trajni operation id za ovaj klik — server claima prije Saferpay HTTP-a.
+    const operationId =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `refund_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+    setInFlightOperationId(operationId);
+
     const amtCents = refundAmount ? Math.round(parseFloat(refundAmount) * 100) : undefined;
-    const res = await fetch('/api/admin/payments/refund', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        paymentIntentId: record.id,
-        amountCents: amtCents,
-        reason: 'requested_by_customer',
-      }),
-    });
-    const data = await res.json() as { ok?: boolean; note?: string; providerRefundId?: string; amountCents?: number; error?: string };
-    if (res.ok && data.ok) {
-      const amtStr = data.amountCents ? ` (${(data.amountCents / 100).toFixed(2)} EUR)` : '';
-      setRefundResult(`Povrat uspješan${amtStr} · ID: ${data.providerRefundId ?? ''}`);
-      setRefundAmount('');
+    try {
+      const res = await fetch('/api/admin/payments/refund', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          paymentIntentId: record.id,
+          amountCents: amtCents,
+          reason: 'requested_by_customer',
+          operationId,
+        }),
+      });
+      const data = await res.json() as {
+        ok?: boolean;
+        note?: string;
+        providerRefundId?: string;
+        amountCents?: number;
+        error?: string;
+        code?: string;
+        operationId?: string;
+        retryAllowed?: boolean;
+      };
+      if (res.ok && data.ok) {
+        const amtStr = data.amountCents ? ` (${(data.amountCents / 100).toFixed(2)} EUR)` : '';
+        setRefundResult(`Povrat uspješan${amtStr} · ID: ${data.providerRefundId ?? ''}`);
+        setRefundAmount('');
+        setShowRefund(false);
+        setInFlightOperationId(null);
+        await fetchPayment();
+      } else if (
+        data.code === 'uncertain_outcome' ||
+        data.code === 'local_persist_failed' ||
+        data.code === 'parallel_in_flight' ||
+        data.code === 'already_claimed'
+      ) {
+        // Ne brišemo inFlightOperationId — blokira ponovljeni klik / auto-retry.
+        setRefundWarning(
+          data.error ??
+            data.note ??
+            'Ishod povrata je nejasan ili je već u tijeku. Ne ponavljajte klik — provjerite Saferpay Backoffice / reconcile.',
+        );
+        setShowRefund(false);
+      } else {
+        setError(data.error ?? data.note ?? 'Greška pri povratu');
+        setInFlightOperationId(null);
+      }
+    } catch {
+      setRefundWarning(
+        'Mrežna greška tijekom povrata. Ne ponavljajte klik dok ne provjerite Saferpay Backoffice.',
+      );
       setShowRefund(false);
-      await fetchPayment();
-    } else {
-      setError(data.error ?? data.note ?? 'Greška pri povratu');
     }
     setRefunding(false);
   };
@@ -263,6 +305,14 @@ export default function BookingPaymentPanel({ bookingId, depositEur }: Props) {
         </p>
       )}
 
+      {/* Uncertain / parallel — bez retry CTA */}
+      {refundWarning && (
+        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">
+          ⚠ {refundWarning}
+          {inFlightOperationId ? ` · op: ${inFlightOperationId.slice(0, 8)}…` : ''}
+        </p>
+      )}
+
       {/* Inline refund form */}
       {showRefund && record?.status === 'succeeded' && (
         <div className="mt-3 p-3 bg-red-50 border border-red-100 rounded-xl space-y-2">
@@ -277,10 +327,11 @@ export default function BookingPaymentPanel({ bookingId, depositEur }: Props) {
               onChange={(e) => setRefundAmount(e.target.value)}
               placeholder={`Max ${(record.amount / 100).toFixed(2)} € (prazno = puni povrat)`}
               className="flex-1 border border-red-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-red-400 bg-white"
+              disabled={refunding || Boolean(inFlightOperationId)}
             />
             <button
               onClick={handleRefund}
-              disabled={refunding}
+              disabled={refunding || Boolean(inFlightOperationId)}
               className="flex items-center gap-1 text-xs bg-red-600 text-white px-3 py-1.5 rounded-full hover:opacity-90 transition-opacity disabled:opacity-50"
             >
               {refunding ? <Loader2 size={10} className="animate-spin" /> : <RotateCcw size={10} />}
@@ -288,13 +339,15 @@ export default function BookingPaymentPanel({ bookingId, depositEur }: Props) {
             </button>
             <button
               onClick={() => { setShowRefund(false); setRefundAmount(''); }}
-              className="text-xs text-gray-400 hover:text-gray-700 px-2"
+              disabled={refunding}
+              className="text-xs text-gray-400 hover:text-gray-700 px-2 disabled:opacity-50"
             >
               Odustani
             </button>
           </div>
           <p className="text-xs text-red-500">
             Ova akcija je ireverzibilna. Prazno polje = puni povrat depozita.
+            Pri nejasnom ishodu ne ponavljajte klik.
           </p>
         </div>
       )}

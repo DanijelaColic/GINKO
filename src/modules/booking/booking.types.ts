@@ -50,6 +50,12 @@ export type PriceLine = {
   subtotal: number;
 };
 
+/** Pojedinačna noć smještaja (MyRent kalendar / mock). */
+export type NightlyRate = {
+  day: string;
+  price: number;
+};
+
 export type PriceBreakdown = {
   nights: number;
   totalPrice: number;
@@ -57,6 +63,10 @@ export type PriceBreakdown = {
   lines: PriceLine[];
   discountAmount?: number;
   cleaningFee?: number;
+  /** Popis noćnih cijena smještaja kad dolaze iz MyRent/mock puta. */
+  nightlyRates?: NightlyRate[];
+  /** True ako se cijene noćenja međusobno razlikuju. */
+  ratesVary?: boolean;
 };
 
 // ── Booking public confirmation view ──────────────────────────────
@@ -87,6 +97,8 @@ export type BookingConfirmationData = {
   depositPaid?: boolean;
   priceBreakdown: PriceBreakdown;
   createdAt: string;
+  /** ISO rok privremene blokade. NULL = stari red bez automatskog oslobađanja. */
+  paymentHoldUntil?: string | null;
   payment: {
     recipient: string;
     iban: string;

@@ -4,6 +4,11 @@
     "description": "Ugodan smještaj u srcu Daruvara. Rezervirajte svoju sobu na ginko-sobe.com.",
     "openGraphAlt": "Ginko Boutique Rooms & Wellness – pogled na smještaj"
   },
+  "pricingDisplay": {
+    "selectDatesHint": "Cijena ovisi o terminu – odaberite datume.",
+    "fromPerNight": "Od {amount} € / noć",
+    "fromPriceNote": "Za 2 odrasle osobe, referentni slobodni termin u idućih 90 dana. Konačna cijena ovisi o odabranim datumima."
+  },
   "metadata": {
     "layout": {
       "title": {
@@ -173,6 +178,7 @@
       "01-living": "Ginko Boutique Rooms & Wellness — apartman, dnevni boravak",
       "01-cover": "Ginko Boutique Rooms & Wellness — soba"
     },
+    "aboutHeading": "Boutique smještaj u centru Daruvara",
     "aboutP1": "Smješten u samom srcu Daruvara, na Ulici Tomaša Garika Masaryka 1, GINKO Boutique Rooms & Wellness nudi jedinstven spoj elegancije, udobnosti i opuštanja. Inspiraciju za naziv pronašli smo u najstarijem i najpoznatijem stablu Ginkgo biloba u Europi koje od 18. stoljeća krasi perivoj dvorca Janković.",
     "aboutP2": "Naš smještaj u Daruvaru — moderno uređene [sobe u Daruvaru](/sobe-daruvar) i wellness apartmani — nalazi se unutar zaštićene povijesne jezgre, na svega nekoliko minuta hoda od Daruvarskih toplica i aqua parka Aquae Ballisae. Za fokus na blizinu bazena vidi [smještaj uz Daruvarske toplice](/smjestaj-uz-daruvarske-toplice). GINKO je idealan izbor za wellness odmor, obiteljski vikend, poslovna putovanja ili oporavak nakon medicinskih i estetskih zahvata.",
     "aboutP3": "Bilo da želite uživati u [privatnom wellnessu](/wellness-daruvar), istražiti ljepote Daruvara ili pronaći mirno mjesto za odmor, GINKO Boutique Rooms & Wellness pružit će vam vrhunsku uslugu i osjećaj doma u gradu zelenila i piva.",
@@ -199,6 +205,9 @@
     "availabilityContactUs": "Kontaktirajte nas",
     "availabilityReserve": "Rezerviraj",
     "availabilityPerNight": "po noći",
+    "availabilityPricingUnavailable": "Cijena trenutno nije dostupna. Pokušajte ponovo ili nas kontaktirajte.",
+    "availabilityDepositLabel": "Depozit {percent}%: {amount} €",
+
     "availabilityNightOne": "noć",
     "availabilityNightFew": "noći",
     "availabilityNightMany": "noći",
@@ -216,8 +225,7 @@
       "surroundings": "Okolica",
       "facilities": "Sadržaji",
       "bookCta": "Rezervirajte"
-    },
-    "aboutHeading": "Boutique smještaj u centru Daruvara"
+    }
   },
   "travelerQuestions": {
     "title": "Pitanja putnika",
@@ -309,6 +317,8 @@
     "eyebrow": "Smještaj",
     "title": "Sobe i apartmani u Daruvaru",
     "description": "Boutique sobe i apartmani u centru Daruvara — Daruvarske toplice i aqua park na oko 400 m hoda. Usporedite tipove i rezervirajte direktno.",
+    "wellnessLink": "Privatni wellness (sauna i jacuzzi)",
+    "wellnessBadge": "Privatni wellness",
     "openGraph": {
       "title": "Sobe – Ginko Boutique Rooms & Wellness Daruvar",
       "description": "Udobne boutique sobe u Daruvaru s direktnom rezervacijom bez provizija.",
@@ -337,8 +347,7 @@
       "maxPriceLabel": "Maks. cijena/noć",
       "any": "Bilo koji",
       "noResults": "Nema soba koje odgovaraju filteru."
-    },
-    "wellnessLink": "Privatni wellness (sauna i jacuzzi)"
+    }
   },
   "roomDetailModal": {
     "close": "Zatvori",
@@ -515,7 +524,14 @@
       "accommodation": "Smještaj",
       "extraBed": "Pomoćni ležaj",
       "crib": "Dječji krevetić",
-      "breakfast": "Doručak (buffet)"
+      "breakfast": "Doručak (buffet)",
+      "nightlyRatesTitle": "Cijena po noćenju"
+    },
+    "pricing": {
+      "loading": "Dohvaćam cijenu…",
+      "changedTitle": "Cijena se promijenila",
+      "changedBody": "Nova ukupna cijena je {total} € (depozit {deposit} €). Potvrdite novu cijenu prije nastavka.",
+      "changedConfirm": "Prihvaćam novu cijenu i želim nastaviti s rezervacijom."
     },
     "form": {
       "optional": "(nije obavezno)",
@@ -587,7 +603,7 @@
       "submitting": "Priprema plaćanja…",
       "continueToPayment": "Nastavi na plaćanje",
       "step3Redirecting": "Kreiranje rezervacije i preusmjeravanje na plaćanje…",
-      "submit": "Nastavi na plaćanje · {totalPrice} €"
+      "submit": "Nastavi na plaćanje depozita – {deposit} €"
     },
     "success": {
       "title": "Upit za rezervaciju zaprimljen!",
@@ -628,6 +644,10 @@
       "breakfastGuestsInvalid": "Broj osoba uz doručak ne može biti veći od ukupnog broja gostiju.",
       "datesUnavailable": "Odabrani termini su već zauzeti. Molimo odaberite druge datume.",
       "availabilityUnavailable": "Trenutno ne možemo potvrditi dostupnost. Pokušajte ponovo za trenutak ili nas kontaktirajte.",
+      "pricingUnavailable": "Trenutno ne možemo potvrditi cijenu. Pokušajte ponovo za trenutak ili nas kontaktirajte.",
+      "wellnessSurchargeNotConfigured": "Wellness apartman trenutno nije dostupan za online rezervaciju. Odaberite apartman bez wellnessa ili nas kontaktirajte.",
+      "priceChanged": "Cijena se promijenila od prikaza. Pregledajte novi iznos i potvrdite ga prije plaćanja.",
+      "priceChangedConfirmRequired": "Potvrdite novu cijenu kako biste nastavili s rezervacijom.",
       "createFailed": "Greška pri kreiranju rezervacije. Pokušajte ponovo ili nas kontaktirajte."
     },
     "policies": {
@@ -830,6 +850,8 @@
     "bookingCancelledHint": "Za novo rezerviranje posjetite stranicu dostupnosti.",
     "cardPayTitle": "Plaćanje depozita karticom",
     "cardPayNote": "Plaća se samo depozit od {amount} € — ostatak se plaća pri dolasku",
+    "holdTitle": "Termin je privremeno rezerviran",
+    "holdBody": "Soba je držana do {until}. Ako depozit do tada ne bude plaćen, termin se automatski oslobađa samo kad je sigurno da uplate nema i da se više ne može izvršiti. Dok je status nepoznat, soba ostaje rezervirana.",
     "paidPendingConfirmTitle": "Plaćanje zaprimljeno",
     "paidPendingConfirmBody": "Plaćanje je zaprimljeno, ali rezervacija još nije potvrđena. Kontaktirat ćemo vas radi rješenja.",
     "confirmedTitle": "Depozit je plaćen",
@@ -850,6 +872,8 @@
       "alreadyPaid": "Depozit je već plaćen. Ova rezervacija je potvrđena.",
       "invalidDeposit": "Iznos depozita nije važeći. Kontaktirajte nas.",
       "paymentUnavailable": "Plaćanje trenutno nije dostupno. Pokušajte ponovo ili nas kontaktirajte.",
+      "paymentSessionActive": "Plaćanje je već otvoreno. Dovršite ga na Saferpay stranici. Nova sesija se ne otvara dok prethodna ne istekne ili ne uspije.",
+      "paymentStatusUnclear": "Status plaćanja još nije potvrđen. Termin ostaje rezerviran. Pokušajte ponovo za nekoliko minuta.",
       "createFailed": "Greška pri kreiranju plaćanja. Pokušajte ponovo."
     }
   },

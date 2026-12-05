@@ -4,6 +4,11 @@
     "description": "Příjemné ubytování v srdci Daruvaru. Rezervujte si pokoj na ginko-sobe.com.",
     "openGraphAlt": "Ginko Boutique Rooms & Wellness – pohled na ubytování"
   },
+  "pricingDisplay": {
+    "selectDatesHint": "Cena závisí na termínu – vyberte data.",
+    "fromPerNight": "Od {amount} € / noc",
+    "fromPriceNote": "Pro 2 dospělé, první volný referenční termín v příštích 90 dnech. Konečná cena závisí na zvolených datech."
+  },
   "metadata": {
     "layout": {
       "title": {
@@ -173,6 +178,7 @@
       "01-living": "Ginko Boutique Rooms & Wellness — apartmán, obývací pokoj",
       "01-cover": "Ginko Boutique Rooms & Wellness — pokoj"
     },
+    "aboutHeading": "Boutique ubytování v centru Daruvaru",
     "aboutP1": "V samém srdci Daruvaru, na Ulici Tomaša Garika Masaryka 1, nabízí GINKO Boutique Rooms & Wellness jedinečné spojení elegance, pohodlí a odpočinku. Název jsme našli v nejstarším a nejznámějším stromu Ginkgo biloba v Evropě, který od 18. století zdobí park zámku Janković.",
     "aboutP2": "Naše ubytování v Daruvaru — moderní [pokoje v Daruvaru](/sobe-daruvar) a wellness apartmány — leží v chráněném historickém jádru, jen pár minut chůze od Daruvarských lázní a aquaparku Aquae Ballisae. Pro důraz na blízkost bazénů viz [ubytování u lázní Daruvar](/smjestaj-uz-daruvarske-toplice). GINKO je ideální volbou pro wellness pobyt, rodinný víkend, služební cesty nebo rekonvalescenci po lékařských a estetických zákrocích.",
     "aboutP3": "Ať už si chcete užít [soukromý wellness](/wellness-daruvar), objevovat Daruvar, nebo najít klidné místo k odpočinku, GINKO Boutique Rooms & Wellness vám poskytne špičkový servis a pocit domova ve městě zeleně a piva.",
@@ -199,6 +205,9 @@
     "availabilityContactUs": "Kontaktujte nás",
     "availabilityReserve": "Rezervovat",
     "availabilityPerNight": "za noc",
+    "availabilityPricingUnavailable": "Cena teď není dostupná. Zkuste to znovu nebo nás kontaktujte.",
+    "availabilityDepositLabel": "Záloha {percent} %: {amount} €",
+
     "availabilityNightOne": "noc",
     "availabilityNightFew": "noci",
     "availabilityNightMany": "nocí",
@@ -216,8 +225,7 @@
       "surroundings": "Okolí",
       "facilities": "Vybavení",
       "bookCta": "Rezervovat"
-    },
-    "aboutHeading": "Boutique ubytování v centru Daruvaru"
+    }
   },
   "travelerQuestions": {
     "title": "Otázky cestovatelů",
@@ -309,6 +317,8 @@
     "eyebrow": "Ubytování",
     "title": "Pokoje a apartmány v Daruvaru",
     "description": "Boutique pokoje a apartmány v centru Daruvaru — lázně Daruvar a aquapark asi 400 m chůze. Porovnejte typy a rezervujte přímo.",
+    "wellnessLink": "Soukromý wellness (sauna a vířivka)",
+    "wellnessBadge": "Soukromý wellness",
     "openGraph": {
       "title": "Pokoje – Ginko Boutique Rooms & Wellness Daruvar",
       "description": "Příjemné boutique pokoje v Daruvaru s přímou rezervací bez provize.",
@@ -337,8 +347,7 @@
       "maxPriceLabel": "Max. cena/noc",
       "any": "Libovolné",
       "noResults": "Žádné pokoje neodpovídají filtru."
-    },
-    "wellnessLink": "Soukromý wellness (sauna a vířivka)"
+    }
   },
   "roomDetailModal": {
     "close": "Zavřít",
@@ -515,7 +524,14 @@
       "accommodation": "Ubytování",
       "extraBed": "Přistýlka",
       "crib": "Dětská postýlka",
-      "breakfast": "Snídaně (bufet)"
+      "breakfast": "Snídaně (bufet)",
+      "nightlyRatesTitle": "Cena za noc"
+    },
+    "pricing": {
+      "loading": "Načítám cenu…",
+      "changedTitle": "Cena se změnila",
+      "changedBody": "Nová celková cena je {total} € (záloha {deposit} €). Před pokračováním potvrďte novou cenu.",
+      "changedConfirm": "Přijímám novou cenu a chci pokračovat v rezervaci."
     },
     "form": {
       "optional": "(není povinné)",
@@ -587,7 +603,7 @@
       "submitting": "Příprava platby…",
       "continueToPayment": "Pokračovat k platbě",
       "step3Redirecting": "Vytvářím rezervaci a přesměrovávám na platbu…",
-      "submit": "Pokračovat k platbě · {totalPrice} €"
+      "submit": "Pokračovat k platbě zálohy – {deposit} €"
     },
     "success": {
       "title": "Poptávka rezervace přijata!",
@@ -628,6 +644,10 @@
       "breakfastGuestsInvalid": "Počet osob se snídaní nemůže být vyšší než počet hostů.",
       "datesUnavailable": "Vybrané termíny jsou už obsazené. Zvolte jiná data.",
       "availabilityUnavailable": "Dostupnost teď nemůžeme potvrdit. Zkuste to za chvíli znovu nebo nás kontaktujte.",
+      "pricingUnavailable": "Cenu teď nemůžeme potvrdit. Zkuste to za chvíli znovu nebo nás kontaktujte.",
+      "wellnessSurchargeNotConfigured": "Wellness apartmán teď není dostupný pro online rezervaci. Zvolte apartmán bez wellness nebo nás kontaktujte.",
+      "priceChanged": "Cena se od zobrazení změnila. Zkontrolujte novou částku a potvrďte ji před platbou.",
+      "priceChangedConfirmRequired": "Pro pokračování v rezervaci potvrďte novou cenu.",
       "createFailed": "Rezervaci se nepodařilo vytvořit. Zkuste to znovu nebo nás kontaktujte."
     },
     "policies": {
@@ -830,6 +850,8 @@
     "bookingCancelledHint": "Pro novou rezervaci navštivte stránku dostupnosti.",
     "cardPayTitle": "Platba zálohy kartou",
     "cardPayNote": "Platí se pouze záloha {amount} € — zbytek se platí při příjezdu",
+    "holdTitle": "Termín je dočasně rezervován",
+    "holdBody": "Pokoj je držen do {until}. Pokud záloha do té doby není zaplacena, termín se uvolní jen když je jisté, že platba neproběhla a už ji nelze dokončit. Dokud stav platby není jasný, pokoj zůstává rezervovaný.",
     "paidPendingConfirmTitle": "Platba přijata",
     "paidPendingConfirmBody": "Platba byla přijata, ale rezervace ještě není potvrzena. Budeme vás kontaktovat ohledně řešení.",
     "confirmedTitle": "Záloha je zaplacena",
@@ -850,6 +872,8 @@
       "alreadyPaid": "Záloha už byla zaplacena. Tato rezervace je potvrzena.",
       "invalidDeposit": "Částka zálohy není platná. Kontaktujte nás.",
       "paymentUnavailable": "Platba je dočasně nedostupná. Zkuste to znovu nebo nás kontaktujte.",
+      "paymentSessionActive": "Platba už je otevřená. Dokončete ji na stránce Saferpay. Nová relace se nespustí, dokud předchozí neskončí.",
+      "paymentStatusUnclear": "Stav platby ještě není potvrzen. Termín zůstává rezervovaný. Zkuste to znovu za několik minut.",
       "createFailed": "Platbu se nepodařilo vytvořit. Zkuste to znovu."
     }
   },

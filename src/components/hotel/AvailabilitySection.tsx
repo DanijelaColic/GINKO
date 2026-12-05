@@ -14,6 +14,7 @@ import SearchFieldCell from '@/components/hotel/SearchFieldCell';
 import { getRoomReserveState } from '@/components/hotel/room-reserve-state';
 import { ROOM_AMENITY_ICONS } from '@/components/hotel/roomAmenityIcons';
 import { calculatePrice, isRangeAvailable, parseLocalDate } from '@/modules/booking/dates';
+import { usesMyRentStayPricing } from '@/modules/myrent/myrent.pricing-config';
 import type { BookedRange } from '@/modules/booking/booking.types';
 import type { AccommodationType, Room } from '@/modules/rooms/room.types';
 import type { GoogleReviewSummary } from '@/modules/reviews/google-reviews.types';
@@ -26,7 +27,10 @@ import {
   BREAKFAST_PRICE_PER_PERSON_PER_NIGHT,
   BREAKFAST_PRICE_CHILD_3_12,
   EXTRA_BED_PRICE_PER_NIGHT,
+  calculateDeposit,
+  DEPOSIT_PERCENT,
 } from '@/modules/booking/booking.config';
+import { fetchStayQuote } from '@/modules/booking/fetch-stay-quote';
 import {
   calculateBreakfastPerNight,
   childAgesComplete,
@@ -38,6 +42,8 @@ import {
   serializeChildAges,
 } from '@/modules/booking/guest-occupancy';
 import { scrollToElement, scrollToSectionId } from '@/lib/scroll-to-section';
+import { getRoomPriceDisplay } from '@/modules/booking/room-display-price';
+import type { ListingFromPriceMap } from '@/modules/myrent/myrent.listing-from-price';
 
 const FIELD_CLASS =
   'text-text text-sm font-medium bg-transparent outline-none cursor-pointer w-full';
@@ -67,6 +73,13 @@ export type AvailabilityLabels = {
   contactUs: string;
   reserve: string;
   perNight: string;
+  /** Prije pretrage — MyRent slugovi bez fiksne listing cijene. */
+  selectDatesPriceHint?: string;
+  fromPerNightLabel?: string;
+  fromPriceNote?: string;
+  /** MyRent pricing unavailable (flag on). */
+  pricingUnavailable?: string;
+  depositLabel?: string;
   nightOne: string;
   nightFew: string;
   nightMany: string;
@@ -101,12 +114,22 @@ type Props = {
   rooms: Room[];
   labels: AvailabilityLabels;
   reviewSummary?: GoogleReviewSummary | null;
+  /**
+   * Server-prop: MYRENT_PRICING_ENABLED. Zadano false — lokalni calculatePrice
+   * (postojeće ponašanje).
+   */
+  myRentPricingEnabled?: boolean;
+  listingFromBySlug?: ListingFromPriceMap;
 };
 
 type RoomStatus = {
   available: boolean;
   totalPrice: number;
   nights: number;
+  deposit?: number;
+  ratesVary?: boolean;
+  /** Quote API fail — rezervacija onemogućena. */
+  pricingError?: boolean;
 };
 
 type TypeFilter = 'all' | AccommodationType;
@@ -115,7 +138,13 @@ type RoomPlan = {
   breakfast: boolean;
 };
 
-export default function AvailabilitySection({ rooms, labels, reviewSummary }: Props) {
+export default function AvailabilitySection({
+  rooms,
+  labels,
+  reviewSummary,
+  myRentPricingEnabled = false,
+  listingFromBySlug,
+}: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -214,14 +243,62 @@ export default function AvailabilitySection({ rooms, labels, reviewSummary }: Pr
             const bookedRanges = payload as BookedRange[];
             const available = isRangeAvailable(ciDate, coDate, bookedRanges);
             const extraBeds = roomNeedsExtraBed(room, adultsCount, ages) ? 1 : 0;
-            const priceData = available
-              ? calculatePrice(ciDate, coDate, room, { extraBeds })
-              : null;
+
+            if (!available) {
+              return {
+                slug: room.slug,
+                status: {
+                  available: false,
+                  totalPrice: 0,
+                  nights: 0,
+                } as RoomStatus,
+              };
+            }
+
+            // MyRent pricing: zajednički quote API (bez doručka — doručak se dodaje u UI)
+            if (usesMyRentStayPricing(room.slug, myRentPricingEnabled)) {
+              try {
+                const quote = await fetchStayQuote({
+                  roomSlug: room.slug,
+                  checkIn: ci,
+                  checkOut: co,
+                  adults: adultsCount,
+                  children: childrenCount,
+                  // extraBeds se na MyRent putu ne naplaćuje (gostu u period totalu)
+                  extras: { extraBeds },
+                });
+                return {
+                  slug: room.slug,
+                  status: {
+                    available: true,
+                    totalPrice: quote.breakdown.totalPrice,
+                    nights: quote.breakdown.nights,
+                    deposit: quote.breakdown.deposit,
+                    ratesVary: quote.ratesVary,
+                  } as RoomStatus,
+                };
+              } catch {
+                return {
+                  slug: room.slug,
+                  status: {
+                    available: false,
+                    totalPrice: 0,
+                    nights: 0,
+                    pricingError: true,
+                  } as RoomStatus,
+                };
+              }
+            }
+
+            const priceData = calculatePrice(ciDate, coDate, room, { extraBeds });
             return {
               slug: room.slug,
-              status: available && priceData
-                ? { available: true, totalPrice: priceData.totalPrice, nights: priceData.nights }
-                : { available: false, totalPrice: 0, nights: 0 },
+              status: {
+                available: true,
+                totalPrice: priceData.totalPrice,
+                nights: priceData.nights,
+                deposit: priceData.deposit,
+              } as RoomStatus,
             };
           } catch {
             return { slug: room.slug, status: null as RoomStatus | null };
@@ -265,6 +342,7 @@ export default function AvailabilitySection({ rooms, labels, reviewSummary }: Pr
       adults,
       children,
       childAges,
+      myRentPricingEnabled,
     ],
   );
 
@@ -373,10 +451,15 @@ export default function AvailabilitySection({ rooms, labels, reviewSummary }: Pr
       } else if (state === 'search') {
         void runAvailabilityCheck(undefined, true);
       } else if (state === 'unavailable') {
-        // null status = API/MyRent greška; available:false = stvarno zauzeto
-        setDateError(
-          statuses[roomSlug] == null ? labels.checkFailed : labels.unavailableDates,
-        );
+        // null = API greška; pricingError = quote fail; inače zauzeto
+        const st = statuses[roomSlug];
+        if (st == null) {
+          setDateError(labels.checkFailed);
+        } else if (st.pricingError) {
+          setDateError(labels.pricingUnavailable ?? labels.checkFailed);
+        } else {
+          setDateError(labels.unavailableDates);
+        }
       }
 
       requestAnimationFrame(() => scrollToSectionId(AVAILABILITY_SECTION_ID));
@@ -638,8 +721,40 @@ export default function AvailabilitySection({ rooms, labels, reviewSummary }: Pr
                     {(() => {
                       const plan = getRoomPlan(room.slug);
                       const needsExtra = roomNeedsExtraBed(room, adults, agesResolved);
-                      const basePrice = room.price + (needsExtra ? EXTRA_BED_PRICE_PER_NIGHT : 0);
+                      const listingDisplay = getRoomPriceDisplay(
+                        room,
+                        myRentPricingEnabled,
+                        listingFromBySlug?.[room.slug],
+                      );
+                      const quotedPerNight =
+                        searched && status?.available && status.nights > 0
+                          ? Math.round(status.totalPrice / status.nights)
+                          : null;
+                      const listingPerNight =
+                        listingDisplay.mode === 'fixed' ||
+                        listingDisplay.mode === 'from'
+                          ? listingDisplay.perNight +
+                            (needsExtra ? EXTRA_BED_PRICE_PER_NIGHT : 0)
+                          : null;
+                      const basePrice = quotedPerNight ?? listingPerNight;
+                      const showListingHint =
+                        !searched && listingDisplay.mode === 'select_dates';
+                      const showFromListing =
+                        !searched && listingDisplay.mode === 'from';
+                      const fromLabel =
+                        showFromListing && labels.fromPerNightLabel
+                          ? labels.fromPerNightLabel.replace(
+                              '{amount}',
+                              String(listingPerNight ?? listingDisplay.perNight),
+                            )
+                          : null;
                       const bfExtra = breakfastPerNight;
+                      const perNightSuffix = (
+                        <span className="text-xs font-normal text-muted">
+                          {' '}
+                          / {labels.perNight}
+                        </span>
+                      );
                       return (
                         <div className="mt-3 border border-stone rounded-lg overflow-hidden text-sm divide-y divide-stone">
                           <label className={`flex items-center justify-between px-3 py-2.5 cursor-pointer transition-colors ${!plan.breakfast ? 'bg-primary/5' : 'hover:bg-stone-light/60'}`}>
@@ -653,8 +768,20 @@ export default function AvailabilitySection({ rooms, labels, reviewSummary }: Pr
                               />
                               <span className="font-medium text-text">{labels.planAccommodationOnly}</span>
                             </span>
-                            <span className="font-semibold text-primary shrink-0 ml-3">
-                              {basePrice} € <span className="text-xs font-normal text-muted">/ {labels.perNight}</span>
+                            <span className="font-semibold text-primary shrink-0 ml-3 text-right max-w-[11rem]">
+                              {showListingHint ? (
+                                <span className="text-xs font-normal text-muted leading-snug block">
+                                  {labels.selectDatesPriceHint}
+                                </span>
+                              ) : fromLabel ? (
+                                <span className="text-xs font-semibold text-primary leading-snug block">
+                                  {fromLabel}
+                                </span>
+                              ) : basePrice != null ? (
+                                <>
+                                  {basePrice} €{perNightSuffix}
+                                </>
+                              ) : null}
                             </span>
                           </label>
                           <label className={`flex items-center justify-between px-3 py-2.5 cursor-pointer transition-colors ${plan.breakfast ? 'bg-primary/5' : 'hover:bg-stone-light/60'}`}>
@@ -673,10 +800,27 @@ export default function AvailabilitySection({ rooms, labels, reviewSummary }: Pr
                                 </span>
                               </span>
                             </span>
-                            <span className="font-semibold text-primary shrink-0 ml-3">
-                              {basePrice + bfExtra} € <span className="text-xs font-normal text-muted">/ {labels.perNight}</span>
+                            <span className="font-semibold text-primary shrink-0 ml-3 text-right max-w-[11rem]">
+                              {showListingHint ? (
+                                <span className="text-xs font-normal text-muted leading-snug block">
+                                  {labels.selectDatesPriceHint}
+                                </span>
+                              ) : fromLabel ? (
+                                <span className="text-xs font-semibold text-primary leading-snug block">
+                                  {fromLabel}
+                                </span>
+                              ) : basePrice != null ? (
+                                <>
+                                  {basePrice + bfExtra} €{perNightSuffix}
+                                </>
+                              ) : null}
                             </span>
                           </label>
+                          {showFromListing && labels.fromPriceNote ? (
+                            <p className="px-3 py-2 text-[11px] text-muted leading-snug bg-stone-light/50">
+                              {labels.fromPriceNote}
+                            </p>
+                          ) : null}
                         </div>
                       );
                     })()}
@@ -685,12 +829,21 @@ export default function AvailabilitySection({ rooms, labels, reviewSummary }: Pr
                   {/* Desno: ukupna cijena + CTA */}
                   <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 sm:border-l border-stone sm:pl-5">
                     <div className="text-right">
-                      {searched && status?.available && status.totalPrice ? (
+                      {searched && status?.pricingError ? (
+                        <p className="text-xs text-red-600 max-w-[11rem]">
+                          {labels.pricingUnavailable ?? labels.checkFailed}
+                        </p>
+                      ) : searched && status?.available && status.totalPrice ? (
                         (() => {
                           const plan = getRoomPlan(room.slug);
                           const nights = status.nights;
+                          // Doručak se dodaje lokalno — nije u quoteu (bez dvostrukog naplaćivanja)
                           const bfExtra = plan.breakfast ? breakfastPerNight * nights : 0;
                           const displayTotal = status.totalPrice + bfExtra;
+                          const depositAmt =
+                            status.deposit != null && !plan.breakfast
+                              ? status.deposit
+                              : calculateDeposit(displayTotal);
                           return (
                             <>
                               <p className="text-2xl font-bold text-primary leading-none">
@@ -699,7 +852,15 @@ export default function AvailabilitySection({ rooms, labels, reviewSummary }: Pr
                               <p className="text-xs text-muted mt-0.5">
                                 {nights}{' '}
                                 {nightCountLabel(nights, labels)}
+                                {status.ratesVary ? ' · ≠' : ''}
                               </p>
+                              {labels.depositLabel && (
+                                <p className="text-[11px] text-muted mt-1">
+                                  {labels.depositLabel
+                                    .replace('{percent}', String(Math.round(DEPOSIT_PERCENT * 100)))
+                                    .replace('{amount}', String(depositAmt))}
+                                </p>
+                              )}
                             </>
                           );
                         })()
@@ -707,8 +868,40 @@ export default function AvailabilitySection({ rooms, labels, reviewSummary }: Pr
                         (() => {
                           const plan = getRoomPlan(room.slug);
                           const needsExtra = roomNeedsExtraBed(room, adults, agesResolved);
-                          const basePrice = room.price + (needsExtra ? EXTRA_BED_PRICE_PER_NIGHT : 0);
-                          const displayPrice = basePrice + (plan.breakfast ? breakfastPerNight : 0);
+                          const listingDisplay = getRoomPriceDisplay(
+                            room,
+                            myRentPricingEnabled,
+                            listingFromBySlug?.[room.slug],
+                          );
+                          if (listingDisplay.mode === 'select_dates') {
+                            return (
+                              <p className="text-sm text-muted leading-snug max-w-[11rem] text-right">
+                                {labels.selectDatesPriceHint}
+                              </p>
+                            );
+                          }
+                          const basePrice =
+                            listingDisplay.perNight +
+                            (needsExtra ? EXTRA_BED_PRICE_PER_NIGHT : 0);
+                          if (listingDisplay.mode === 'from' && labels.fromPerNightLabel) {
+                            return (
+                              <div className="max-w-[11rem] text-right">
+                                <p className="text-lg font-bold text-primary leading-snug">
+                                  {labels.fromPerNightLabel.replace(
+                                    '{amount}',
+                                    String(basePrice),
+                                  )}
+                                </p>
+                                {labels.fromPriceNote ? (
+                                  <p className="text-[11px] text-muted mt-1 leading-snug">
+                                    {labels.fromPriceNote}
+                                  </p>
+                                ) : null}
+                              </div>
+                            );
+                          }
+                          const displayPrice =
+                            basePrice + (plan.breakfast ? breakfastPerNight : 0);
                           return (
                             <>
                               <p className="text-2xl font-bold text-primary leading-none">
@@ -724,7 +917,8 @@ export default function AvailabilitySection({ rooms, labels, reviewSummary }: Pr
                     <button
                       type="button"
                       onClick={() => handleReserve(room.slug)}
-                      className="bg-primary hover:bg-primary-dark text-white font-medium px-5 py-2.5 rounded-lg transition-colors text-sm whitespace-nowrap"
+                      disabled={!!status?.pricingError}
+                      className="bg-primary hover:bg-primary-dark disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium px-5 py-2.5 rounded-lg transition-colors text-sm whitespace-nowrap"
                     >
                       {labels.reserve}
                     </button>
@@ -767,6 +961,8 @@ export default function AvailabilitySection({ rooms, labels, reviewSummary }: Pr
           childAges={agesResolved}
           breakfastPerNight={breakfastPerNight}
           labels={labels}
+          myRentPricingEnabled={myRentPricingEnabled}
+          listingFromBySlug={listingFromBySlug}
           reviewSummary={reviewSummary}
           reserveState={getRoomReserveState(
             detailRoom.slug,
