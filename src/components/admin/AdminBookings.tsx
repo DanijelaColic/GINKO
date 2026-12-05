@@ -225,6 +225,28 @@ export default function AdminBookings() {
         code?: string;
         outboundCancel?: { status?: string; holdAvailability?: boolean };
       } | null;
+      // Gate uključen i live rent: prvi klik ostaje stari PATCH. Token se traži
+      // tek nakon 409. Gate isključen ne vraća ovaj kod, pa admin otkaz ostaje
+      // jedan klik i ne šalje tuđe polje u bookings.
+      if (
+        data?.code === 'myrent_outbound_cancel_unconfirmed' &&
+        updates.status === 'cancelled' &&
+        typeof updates.confirmOutboundMyRentCancel !== 'string'
+      ) {
+        const typed = window.prompt(
+          'MyRent otkazivanje nije potvrđeno — termin ostaje zauzet.\n\n' +
+            'Povrat novca NIJE uključen.\n\n' +
+            'Za nastavak upišite točno:\nI_CONFIRM_GINKO_AND_MYRENT_CANCEL',
+          '',
+        );
+        if (typed != null && typed.trim()) {
+          await updateBooking(id, {
+            ...updates,
+            confirmOutboundMyRentCancel: typed.trim(),
+          });
+          return;
+        }
+      }
       if (data?.code === 'myrent_outbound_cancel_unconfirmed') {
         showToast(
           data.error ??
@@ -237,26 +259,6 @@ export default function AdminBookings() {
     }
     await fetchBookings();
     setActionLoading(null);
-  };
-
-  /** Sinkronizirane rezervacije: eksplicitna potvrda prije Ginko+MyRent otkaza. */
-  const requestCancelBooking = (booking: Booking) => {
-    const syncedHint =
-      'Ako je rezervacija u MyRentu, otkazivanje zahtijeva potvrdu i NEće osloboditi termin dok MyRent cancel nije potvrđen.';
-    const ok = confirm(
-      `Otkaži rezervaciju ${booking.guest_name}?\n\n${syncedHint}\n\n` +
-        'Upišite OK u sljedećem koraku samo ako razumijete da povrat novca NIJE uključen.',
-    );
-    if (!ok) return;
-    const typed = window.prompt(
-      'Za potvrdu upišite točno:\nI_CONFIRM_GINKO_AND_MYRENT_CANCEL\n\n(Bez ovoga sinkronizirana rezervacija neće biti otkazana.)',
-      '',
-    );
-    if (typed == null) return;
-    void updateBooking(booking.id, {
-      status: 'cancelled',
-      confirmOutboundMyRentCancel: typed.trim(),
-    });
   };
 
   const deleteBooking = async (id: string, name: string, depositPaid: boolean) => {
@@ -1104,7 +1106,7 @@ export default function AdminBookings() {
                       )}
                       {booking.status !== 'cancelled' && (
                         <button
-                          onClick={() => requestCancelBooking(booking)}
+                          onClick={() => updateBooking(booking.id, { status: 'cancelled' })}
                           disabled={actionLoading === booking.id}
                           className="flex items-center gap-1 text-xs bg-orange-50 text-orange-600 border border-orange-200 px-3 py-1.5 rounded-lg"
                           title="Otkaži (MyRent sync odvojen od povrata novca)"
@@ -1309,7 +1311,9 @@ export default function AdminBookings() {
                                 )}
                                 {booking.status !== 'cancelled' && (
                                   <button
-                                    onClick={() => requestCancelBooking(booking)}
+                                    onClick={() =>
+                                      updateBooking(booking.id, { status: 'cancelled' })
+                                    }
                                     disabled={actionLoading === booking.id}
                                     title="Otkaži rezervaciju (MyRent sync ≠ refund)"
                                     className="p-1.5 rounded-lg text-orange-500 hover:bg-orange-50 transition-colors"

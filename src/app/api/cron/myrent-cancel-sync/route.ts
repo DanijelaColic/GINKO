@@ -1,14 +1,15 @@
 /**
- * MyRent → Ginko otkazivanja (cron HTTP trigger).
+ * MyRent → Ginko inbound sync (cancel + stay) via cron HTTP trigger.
  * Scheduler: Supabase pg_cron + pg_net (ne Vercel Cron / Hobby).
  *
  * Auth obavezan: Authorization Bearer CRON_SECRET
- * Ne pokrece Saferpay refund. Ne pise u MyRent.
+ * Ne pokreće Saferpay refund. Ne piše u MyRent.
+ * Jedan rent_get po kandidatu — stay i cancel dijele isti snapshot.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { isAuthorizedCronRequest } from '@/lib/cron-auth';
-import { runMyRentInboundCancelSync } from '@/modules/myrent/myrent.inbound-cancel';
+import { runMyRentInboundSync } from '@/modules/myrent/myrent.inbound-sync';
 import {
   isVercelPreviewEnv,
   previewWriteBlockedResponse,
@@ -19,7 +20,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
-  // Produkcijski pg_cron zove produkcijski URL. Preview ne otkazuje rezervacije.
+  // Produkcijski pg_cron zove produkcijski URL. Preview ne mijenja rezervacije.
   if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
 
   if (!isAuthorizedCronRequest(request)) {
@@ -27,7 +28,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const result = await runMyRentInboundCancelSync();
+    const result = await runMyRentInboundSync();
     console.info(
       '[cron/myrent-cancel-sync]',
       JSON.stringify({
@@ -35,6 +36,11 @@ export async function GET(request: NextRequest) {
         cancelled: result.cancelled,
         skipped: result.skipped,
         errors: result.errors,
+        stayUpdated: result.stayUpdated,
+        staySkipped: result.staySkipped,
+        stayConflicts: result.stayConflicts,
+        stayErrors: result.stayErrors,
+        stayMigrationPending: result.stayMigrationPending ?? false,
       }),
     );
     return NextResponse.json({ ok: true, ...result });

@@ -29,6 +29,10 @@ function parseBool(raw: string | undefined, defaultValue: boolean): boolean {
   return defaultValue;
 }
 
+/**
+ * Default false. Dok je false, admin PATCH status=cancelled ne ulazi u
+ * outbound tok: Ginko se otkazuje lokalno, bez MyRent HTTP-a i bez 409.
+ */
 export function isMyRentOutboundCancelFeatureEnabled(): boolean {
   return parseBool(
     process.env.MYRENT_OUTBOUND_CANCEL_ENABLED,

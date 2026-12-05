@@ -83,6 +83,8 @@ set search_path = public
 as $$
 declare
   existing public.myrent_outbound_cancel_sync%rowtype;
+  v_constraint text;
+  v_gap_ms text;
 begin
   if p_myrent_rent_id is null or btrim(p_myrent_rent_id) = '' then
     return jsonb_build_object('claimed', false, 'reason', 'invalid_rent_id');
@@ -128,16 +130,59 @@ begin
     return jsonb_build_object('claimed', true, 'existing', to_jsonb(existing));
   end if;
 
-  insert into public.myrent_outbound_cancel_sync (
-    booking_id, status, myrent_rent_id, myrent_rent_guid,
-    attempt_count, last_attempted_at, myrent_cancel_confirmed, hold_availability
-  ) values (
-    p_booking_id, 'uncertain', btrim(p_myrent_rent_id), btrim(p_myrent_rent_guid),
-    1, now(), false, true
-  )
-  returning * into existing;
+  -- Paralelni prvi insert: oba SELECT FOR UPDATE ne vide red, drugi INSERT
+  -- dobije unique_violation. Hvata se samo booking unique. Ostale greške
+  -- (drugi unique, FK, check) se ponovo bacaju.
+  -- ginko.outbound_cancel_claim_gap_ms je prazan u produkciji; izolirani
+  -- test ga postavi da otvori prozor između SELECT i INSERT.
+  begin
+    v_gap_ms := nullif(
+      current_setting('ginko.outbound_cancel_claim_gap_ms', true),
+      ''
+    );
+  exception
+    when undefined_object then
+      v_gap_ms := null;
+  end;
+  if v_gap_ms is not null then
+    perform pg_sleep(v_gap_ms::numeric / 1000.0);
+  end if;
 
-  return jsonb_build_object('claimed', true, 'existing', to_jsonb(existing));
+  begin
+    insert into public.myrent_outbound_cancel_sync (
+      booking_id, status, myrent_rent_id, myrent_rent_guid,
+      attempt_count, last_attempted_at, myrent_cancel_confirmed, hold_availability
+    ) values (
+      p_booking_id, 'uncertain', btrim(p_myrent_rent_id), btrim(p_myrent_rent_guid),
+      1, now(), false, true
+    )
+    returning * into existing;
+
+    return jsonb_build_object('claimed', true, 'existing', to_jsonb(existing));
+  exception
+    when unique_violation then
+      get stacked diagnostics v_constraint = constraint_name;
+      if v_constraint is distinct from 'myrent_outbound_cancel_sync_booking_unique' then
+        raise;
+      end if;
+
+      select * into existing
+      from public.myrent_outbound_cancel_sync
+      where booking_id = p_booking_id;
+
+      if not found then
+        raise;
+      end if;
+
+      return jsonb_build_object(
+        'claimed', false,
+        'reason', case
+          when existing.status = 'live_ok' then 'already_synced'
+          else 'already_claimed'
+        end,
+        'existing', to_jsonb(existing)
+      );
+  end;
 end;
 $$;
 

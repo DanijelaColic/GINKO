@@ -20,6 +20,7 @@ import {
 import {
   ensureMyRentOutboundCancel,
 } from '@/modules/myrent/myrent.outbound-cancel';
+import { isMyRentOutboundCancelFeatureEnabled } from '@/modules/myrent/myrent.outbound-cancel-config';
 import { MYRENT_OUTBOUND_CANCEL_ADMIN_CONFIRM } from '@/modules/myrent/myrent.outbound-cancel.types';
 import { getMyRentSyncStore } from '@/modules/myrent/myrent.sync-store';
 
@@ -39,10 +40,15 @@ export async function PATCH(request: NextRequest, { params }: Params) {
 
   const supabase = createServerSupabaseClient();
 
-  // Ginko → MyRent outbound cancel: sinkronizirane rezervacije ne otkazuj
-  // slijepim status=cancelled. Zahtijeva eksplicitnu potvrdu; Ginko se
-  // otkazuje tek kad je MyRent cancel potvrđen (ili nema live rent).
-  if (updates.status === 'cancelled') {
+  // Outbound cancel gate (MYRENT_OUTBOUND_CANCEL_ENABLED, default false).
+  // Isključen: ovaj blok se ne izvršava. PATCH status=cancelled ide postojećim
+  // putem ispod — Ginko se otkazuje lokalno, bez MyRent HTTP-a i bez 409.
+  // Uključen i postoji live MyRent rent: Ginko ostaje dok ensure ne potvrdi
+  // otkaz. Transport i dalje ne šalje rent_del / rent_status.
+  if (
+    updates.status === 'cancelled' &&
+    isMyRentOutboundCancelFeatureEnabled()
+  ) {
     const sync = await getMyRentSyncStore().get(id);
     const hasLiveRent =
       sync?.status === 'live_ok' && Boolean(sync.myrentRentId?.trim());
@@ -152,6 +158,9 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       updates.price_per_night = Math.round(priceData.totalPrice / nights);
     }
   }
+
+  // Nije stupac u bookings. Gate-off put ne smije poslati ovo u PostgREST.
+  delete updates.confirmOutboundMyRentCancel;
 
   const { data, error } = await supabase
     .from('bookings')

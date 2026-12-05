@@ -213,7 +213,9 @@ function createSupabaseMyRentOutboundCancelStore(): MyRentOutboundCancelStore {
         },
       );
       if (error) {
-        return { claimed: false, reason: 'error' };
+        // 023 vraća claimed:false samo za booking unique. Ostale SQL greške
+        // ostaju greške — ne pretvaraju se u tihi claim miss.
+        throw error;
       }
       const payload = Array.isArray(data) ? data[0] : data;
       if (!payload || typeof payload !== 'object') {

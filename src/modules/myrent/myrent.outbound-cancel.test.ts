@@ -16,6 +16,7 @@ import {
 } from './myrent.outbound-cancel-store';
 import { MYRENT_OUTBOUND_CANCEL_ADMIN_CONFIRM } from './myrent.outbound-cancel.types';
 import * as transport from './myrent.outbound-cancel-transport';
+import { executeLiveMyRentOutboundCancel } from './myrent.outbound-cancel-transport';
 import * as inbound from './myrent.inbound-cancel';
 import * as client from './myrent.client';
 import {
@@ -210,6 +211,33 @@ describe('ensureMyRentOutboundCancel orchestration', () => {
     vi.restoreAllMocks();
     delete process.env.MYRENT_OUTBOUND_CANCEL_ENABLED;
     delete process.env.MYRENT_OUTBOUND_CANCEL_METHOD;
+  });
+
+  it('feature isključen: ensure ne otkazuje Ginko i ne zove transport', async () => {
+    process.env.MYRENT_OUTBOUND_CANCEL_ENABLED = 'false';
+    const spy = vi.spyOn(transport, 'transportMyRentOutboundCancel');
+    const result = await ensureMyRentOutboundCancel({
+      bookingId,
+      adminConfirm: MYRENT_OUTBOUND_CANCEL_ADMIN_CONFIRM,
+    });
+    expect(result.ginkoCancelled).toBe(false);
+    expect(result.record.status).toBe('skipped_disabled');
+    expect(result.record.holdAvailability).toBe(true);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('rent_del u envu i dalje ne šalje HTTP', async () => {
+    process.env.MYRENT_OUTBOUND_CANCEL_METHOD = 'rent_del';
+    process.env.MYRENT_OUTBOUND_CANCEL_ENABLED = 'true';
+    const http = vi.spyOn(client, 'myrentRequest');
+    const live = await executeLiveMyRentOutboundCancel({
+      bookingId,
+      myrentRentId: rentId,
+      myrentRentGuid: rentGuid,
+    });
+    expect(live.requestNotSent).toBe(true);
+    expect(live.confirmedLiveCancel).toBe(false);
+    expect(http).not.toHaveBeenCalled();
   });
 
   it('DRY-RUN: method_unconfirmed, bez HTTP-a, Ginko nije cancelled', async () => {
