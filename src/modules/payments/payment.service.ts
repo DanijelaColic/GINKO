@@ -337,6 +337,38 @@ export async function syncSaferpayPayment(
 
   if (record.status === 'succeeded') {
     if (record.booking_id) {
+      // Late refund već zatvoren — ne potvrđuj booking i ne šalji novi Refund.
+      if (record.metadata?.late_payment_action === 'refund_capture') {
+        return 'cancelled';
+      }
+
+      // Status je podignut samo da 024 claim primi capture. Nije potvrda bookinga:
+      // preskoči confirm (email / MyRent) dok povrat nije zatvoren.
+      const lateClaimPending =
+        record.metadata?.late_capture_recorded_for_refund_claim === true;
+      if (lateClaimPending) {
+        const transactionId = record.metadata?.saferpay_transaction_id;
+        const captureId = record.metadata?.saferpay_capture_id;
+        if (typeof transactionId !== 'string' || transactionId.length === 0) {
+          throw new Error(
+            'Zakašnjeli capture nema saferpay_transaction_id — refund claim nije pokrenut',
+          );
+        }
+        const reason =
+          record.metadata?.late_payment_reason === 'already_paid_other'
+            ? 'already_paid_other'
+            : 'booking_released';
+        await settleLateMoney({
+          bookingId: record.booking_id,
+          intent: record,
+          transactionId,
+          captureId: typeof captureId === 'string' ? captureId : transactionId,
+          action: 'refund_capture',
+          reason,
+        });
+        return 'cancelled';
+      }
+
       const outcome = await confirmBookingAfterPayment(record.booking_id);
       if (outcome === 'cancelled') {
         const transactionId = record.metadata?.saferpay_transaction_id;
@@ -522,26 +554,24 @@ async function settleLateMoney(input: {
 }): Promise<void> {
   const supabase = createServerSupabaseClient();
   const released = input.reason === 'booking_released';
+
+  // Replay završenog late refunda, uključujući produkcijske povrate prije
+  // 024 ledgera (jedini trajni trag je metadata). Bez novog Refund HTTP-a.
+  if (
+    input.action === 'refund_capture' &&
+    input.intent.metadata?.late_payment_action === 'refund_capture'
+  ) {
+    return;
+  }
+
   try {
     if (input.action === 'void_authorization') {
+      // Cancel autorizacije nije Refund — 024 refund claim se ne koristi.
       await saferpayRequest('/Payment/v1/Transaction/Cancel', {
         TransactionReference: { TransactionId: input.transactionId },
       });
     } else {
-      await saferpayRequest<TransactionRefundResponse>(
-        '/Payment/v1/Transaction/Refund',
-        {
-          Refund: {
-            Amount: {
-              Value: centsToSaferpayValue(input.intent.amount),
-              CurrencyCode: input.intent.currency.toUpperCase(),
-            },
-          },
-          CaptureReference: {
-            CaptureId: input.captureId ?? input.transactionId,
-          },
-        },
-      );
+      await refundLateCaptureThroughClaim(input);
     }
 
     await updatePaymentIntentStatus(input.intent.provider_payment_id, 'cancelled', {
@@ -706,91 +736,19 @@ function isClearSaferpayRefundFailure(err: SaferpayApiError): boolean {
   return false;
 }
 
-export async function issueRefund(input: RefundInput): Promise<RefundResult> {
-  const record = await getPaymentIntentByDbId(input.paymentIntentDbId);
-  if (!record) throw new Error('Payment intent nije pronađen');
-  if (record.status !== 'succeeded') {
-    throw new Error(
-      `Refund nije moguć: status je "${record.status}" (mora biti "succeeded")`,
-    );
-  }
+/**
+ * Jedini Saferpay Refund HTTP. Claim je već pending; ovdje pending→uncertain
+ * neposredno prije poziva. Timeout / nejasan odgovor ostaje uncertain — bez
+ * auto-retryja. Jasni NOK oslobađa cap (failed).
+ */
+async function executeClaimedSaferpayRefund(input: {
+  operationId: string;
+  amountCents: number;
+  currency: string;
+  captureId: string;
+}): Promise<{ providerRefundId: string; refundStatus: string }> {
+  const { operationId } = input;
 
-  const captureId =
-    (record.metadata?.saferpay_capture_id as string | undefined) ??
-    (record.metadata?.saferpay_transaction_id as string | undefined);
-
-  if (!captureId) {
-    throw new Error(
-      'Nedostaje saferpay_capture_id u metadata — pokreni usklađivanje prije povrata',
-    );
-  }
-
-  if (input.amountCents !== undefined && input.amountCents <= 0) {
-    throw new Error('Iznos povrata mora biti veći od nule');
-  }
-
-  // Trajni operation id PRIJE HTTP-a (RequestId + OrderId korelacija / reconcile).
-  const operationId = input.operationId?.trim() || crypto.randomUUID();
-  const requestedAmount = input.amountCents; // može biti undefined = "puni preostali"
-
-  // Preliminarni remaining samo za default iznosa; autoritativni cap je u claim RPC-u.
-  const transactions = await getTransactionsByPaymentIntentId(record.id);
-  const legacyRefunded = transactions
-    .filter((t) => t.type === 'refund' && t.status === 'succeeded')
-    .reduce((sum, t) => sum + t.amount, 0);
-  const preliminaryRemaining = record.amount - legacyRefunded;
-  const refundAmount = requestedAmount ?? preliminaryRemaining;
-
-  if (refundAmount <= 0) {
-    return {
-      providerRefundId: 'already_fully_refunded',
-      amountCents: 0,
-      currency: record.currency,
-      alreadyRefunded: true,
-      status: 'already_refunded',
-    };
-  }
-
-  const claim = await claimSaferpayRefundOperation({
-    paymentIntentId: record.id,
-    amountCents: refundAmount,
-    currency: record.currency,
-    captureId,
-    operationId,
-    bookingId: record.booking_id,
-  });
-
-  if (!claim.claimed) {
-    if (claim.reason === 'already_fully_refunded') {
-      return {
-        providerRefundId: 'already_fully_refunded',
-        amountCents: 0,
-        currency: record.currency,
-        alreadyRefunded: true,
-        operationId,
-        status: 'already_refunded',
-      };
-    }
-    if (claim.reason === 'already_succeeded' && claim.row?.provider_refund_id) {
-      return {
-        providerRefundId: claim.row.provider_refund_id,
-        amountCents: claim.row.amount_cents,
-        currency: claim.row.currency,
-        alreadyRefunded: false,
-        operationId,
-        status: 'succeeded',
-      };
-    }
-    throw new SaferpayRefundClaimError(
-      claim.reason ?? 'error',
-      claimBlockedMessage(claim.reason, claim.availableCents),
-      { operationId, availableCents: claim.availableCents },
-    );
-  }
-
-  const claimedAmount = claim.row?.amount_cents ?? refundAmount;
-
-  // pending → uncertain neposredno PRIJE HTTP-a (trajni trag da je vanjski poziv krenuo).
   const started = await markSaferpayRefundHttpStarted(operationId);
   if (!started.ok) {
     await failSaferpayRefundOperation({
@@ -814,14 +772,14 @@ export async function issueRefund(input: RefundInput): Promise<RefundResult> {
       {
         Refund: {
           Amount: {
-            Value: centsToSaferpayValue(claimedAmount),
-            CurrencyCode: record.currency.toUpperCase(),
+            Value: centsToSaferpayValue(input.amountCents),
+            CurrencyCode: input.currency.toUpperCase(),
           },
           // OrderId pomaže Backoffice / reconcile; nije Saferpay idempotency key.
           OrderId: operationId.slice(0, 80),
         },
         CaptureReference: {
-          CaptureId: captureId,
+          CaptureId: input.captureId,
         },
       },
       { requestId: operationId, retryIndicator: 0 },
@@ -942,6 +900,172 @@ export async function issueRefund(input: RefundInput): Promise<RefundResult> {
       { operationId },
     );
   }
+
+  return {
+    providerRefundId: refundTxId,
+    refundStatus: refundStatus || 'CAPTURED',
+  };
+}
+
+/**
+ * Puni Refund zakašnjele naplate. HTTP samo ako 024 claim vrati claimed=true.
+ * Ne miče deposit_paid i ne zove MyRent — to ostaje na admin issueRefund.
+ */
+async function refundLateCaptureThroughClaim(input: {
+  bookingId: string;
+  intent: PaymentIntent;
+  transactionId: string;
+  captureId: string | null;
+  reason: 'booking_released' | 'already_paid_other';
+}): Promise<void> {
+  const captureId = input.captureId ?? input.transactionId;
+
+  // claim_saferpay_refund_operation prima samo status=succeeded.
+  // Capture na Saferpayu je već gotov; lokalni red se uskladi prije claima.
+  if (input.intent.status !== 'succeeded') {
+    await updatePaymentIntentStatus(input.intent.provider_payment_id, 'succeeded', {
+      saferpay_transaction_id: input.transactionId,
+      saferpay_capture_id: captureId,
+      late_capture_recorded_for_refund_claim: true,
+      late_payment_reason: input.reason,
+    });
+  }
+
+  const operationId = crypto.randomUUID();
+  const claim = await claimSaferpayRefundOperation({
+    paymentIntentId: input.intent.id,
+    amountCents: input.intent.amount,
+    currency: input.intent.currency,
+    captureId,
+    operationId,
+    bookingId: input.bookingId,
+  });
+
+  if (!claim.claimed) {
+    if (
+      claim.reason === 'already_succeeded' ||
+      claim.reason === 'already_fully_refunded'
+    ) {
+      return;
+    }
+    throw new SaferpayRefundClaimError(
+      claim.reason ?? 'error',
+      claimBlockedMessage(claim.reason, claim.availableCents),
+      { operationId, availableCents: claim.availableCents },
+    );
+  }
+
+  await executeClaimedSaferpayRefund({
+    operationId,
+    amountCents: claim.row?.amount_cents ?? input.intent.amount,
+    currency: input.intent.currency,
+    captureId,
+  });
+}
+
+export async function issueRefund(input: RefundInput): Promise<RefundResult> {
+  const record = await getPaymentIntentByDbId(input.paymentIntentDbId);
+  if (!record) throw new Error('Payment intent nije pronađen');
+  if (record.status !== 'succeeded') {
+    throw new Error(
+      `Refund nije moguć: status je "${record.status}" (mora biti "succeeded")`,
+    );
+  }
+
+  // Late refund već označen (status je i dalje succeeded samo ako metadata
+  // update nije stigao do cancelled). Bez drugog Refund HTTP-a.
+  if (record.metadata?.late_payment_action === 'refund_capture') {
+    return {
+      providerRefundId: 'late_capture_already_refunded',
+      amountCents: 0,
+      currency: record.currency,
+      alreadyRefunded: true,
+      status: 'already_refunded',
+    };
+  }
+
+  const captureId =
+    (record.metadata?.saferpay_capture_id as string | undefined) ??
+    (record.metadata?.saferpay_transaction_id as string | undefined);
+
+  if (!captureId) {
+    throw new Error(
+      'Nedostaje saferpay_capture_id u metadata — pokreni usklađivanje prije povrata',
+    );
+  }
+
+  if (input.amountCents !== undefined && input.amountCents <= 0) {
+    throw new Error('Iznos povrata mora biti veći od nule');
+  }
+
+  // Trajni operation id PRIJE HTTP-a (RequestId + OrderId korelacija / reconcile).
+  const operationId = input.operationId?.trim() || crypto.randomUUID();
+  const requestedAmount = input.amountCents; // može biti undefined = "puni preostali"
+
+  // Preliminarni remaining samo za default iznosa; autoritativni cap je u claim RPC-u.
+  const transactions = await getTransactionsByPaymentIntentId(record.id);
+  const legacyRefunded = transactions
+    .filter((t) => t.type === 'refund' && t.status === 'succeeded')
+    .reduce((sum, t) => sum + t.amount, 0);
+  const preliminaryRemaining = record.amount - legacyRefunded;
+  const refundAmount = requestedAmount ?? preliminaryRemaining;
+
+  if (refundAmount <= 0) {
+    return {
+      providerRefundId: 'already_fully_refunded',
+      amountCents: 0,
+      currency: record.currency,
+      alreadyRefunded: true,
+      status: 'already_refunded',
+    };
+  }
+
+  const claim = await claimSaferpayRefundOperation({
+    paymentIntentId: record.id,
+    amountCents: refundAmount,
+    currency: record.currency,
+    captureId,
+    operationId,
+    bookingId: record.booking_id,
+  });
+
+  if (!claim.claimed) {
+    if (claim.reason === 'already_fully_refunded') {
+      return {
+        providerRefundId: 'already_fully_refunded',
+        amountCents: 0,
+        currency: record.currency,
+        alreadyRefunded: true,
+        operationId,
+        status: 'already_refunded',
+      };
+    }
+    if (claim.reason === 'already_succeeded' && claim.row?.provider_refund_id) {
+      return {
+        providerRefundId: claim.row.provider_refund_id,
+        amountCents: claim.row.amount_cents,
+        currency: claim.row.currency,
+        alreadyRefunded: false,
+        operationId,
+        status: 'succeeded',
+      };
+    }
+    throw new SaferpayRefundClaimError(
+      claim.reason ?? 'error',
+      claimBlockedMessage(claim.reason, claim.availableCents),
+      { operationId, availableCents: claim.availableCents },
+    );
+  }
+
+  const claimedAmount = claim.row?.amount_cents ?? refundAmount;
+
+  const executed = await executeClaimedSaferpayRefund({
+    operationId,
+    amountCents: claimedAmount,
+    currency: record.currency,
+    captureId,
+  });
+  const refundTxId = executed.providerRefundId;
 
   const availableAfter = claim.availableCentsAfter ?? 0;
   const isFullRefund = availableAfter <= 0;
