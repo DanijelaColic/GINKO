@@ -394,7 +394,7 @@ export const LANDING_ENRICHED: LandingEnrichedMap = {
         {
           question: 'Koji su uvjeti otkazivanja?',
           answer:
-            'Depozit je 50 % pri rezervaciji. Detalje besplatnog otkazivanja i rokove potvrđujemo uz rezervaciju (obično 14 dana unaprijed).',
+            'Depozit je 50 % pri rezervaciji. Besplatno otkazivanje i povrat depozita do 14 dana prije dolaska. Za otkazivanja unutar 14 dana prije dolaska depozit se ne vraća.',
         },
         {
           question: 'Može li se dogovoriti doručak?',
@@ -493,7 +493,7 @@ export const LANDING_ENRICHED: LandingEnrichedMap = {
         {
           question: 'What are the cancellation terms?',
           answer:
-            'Deposit is 50% at booking. Free-cancellation details and deadlines are confirmed with your reservation (typically 14 days ahead).',
+            'Deposit is 50% at booking. Free cancellation and deposit refund up to 14 days before arrival. For cancellations within 14 days of arrival, the deposit is non-refundable.',
         },
         {
           question: 'Can breakfast be arranged?',
@@ -592,7 +592,7 @@ export const LANDING_ENRICHED: LandingEnrichedMap = {
         {
           question: 'Jaké jsou podmínky storna?',
           answer:
-            'Záloha je 50 % při rezervaci. Detaily bezplatného storna a lhůty potvrzujeme spolu s rezervací (obvykle 14 dní předem).',
+            'Záloha je 50 % při rezervaci. Bezplatné storno a vrácení zálohy do 14 dnů před příjezdem. Při stornech do 14 dnů před příjezdem se záloha nevrací.',
         },
         {
           question: 'Lze domluvit snídani?',
