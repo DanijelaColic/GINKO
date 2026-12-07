@@ -1,0 +1,233 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const send = vi.hoisted(() => vi.fn());
+
+vi.mock('resend', () => ({
+  Resend: class {
+    emails = { send };
+  },
+}));
+
+const bookingRow = vi.hoisted(() => ({
+  current: null as Record<string, unknown> | null,
+}));
+
+vi.mock('@/lib/supabase', () => ({
+  createServerSupabaseClient: () => ({
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          single: async () => ({ data: bookingRow.current, error: null }),
+        }),
+      }),
+    }),
+  }),
+}));
+
+const settlement = vi.hoisted(() => ({
+  value: {
+    captured: true,
+    capturedCents: 6000,
+    refundedCents: 0,
+    netCents: 6000,
+  },
+}));
+
+vi.mock('@/modules/payments/payment.repository', () => ({
+  getBookingCaptureSettlement: vi.fn(async () => settlement.value),
+}));
+
+import {
+  notifyGuestBookingConfirmed,
+  sendConfirmationEmail,
+  sendOwnerNewBookingNotification,
+  type BookingEmailData,
+} from './email';
+
+const BOOKING_ID = '11111111-1111-4111-8111-111111111111';
+
+function emailData(overrides: Partial<BookingEmailData> = {}): BookingEmailData {
+  return {
+    guestName: 'Ana Anić',
+    guestEmail: 'gost@example.com',
+    roomName: 'Ginko 1',
+    checkIn: new Date(2027, 5, 1),
+    checkOut: new Date(2027, 5, 3),
+    nights: 2,
+    totalPrice: 120,
+    deposit: 60,
+    bookingId: BOOKING_ID,
+    status: 'confirmed',
+    depositPaid: true,
+    locale: 'hr',
+    ...overrides,
+  };
+}
+
+function confirmedBooking(overrides: Record<string, unknown> = {}) {
+  return {
+    id: BOOKING_ID,
+    guest_name: 'Ana Anić',
+    guest_email: 'gost@example.com',
+    room_slug: 'ginko-1',
+    check_in: '2027-06-01',
+    check_out: '2027-06-03',
+    nights: 2,
+    total_price: 120,
+    deposit: 60,
+    adults: 2,
+    children: 0,
+    status: 'confirmed',
+    deposit_paid: true,
+    locale: 'hr',
+    price_per_night: 60,
+    ...overrides,
+  };
+}
+
+describe('booking confirmation emails', () => {
+  beforeEach(() => {
+    send.mockReset();
+    send.mockResolvedValue({ data: { id: 'email_1' }, error: null });
+    process.env.RESEND_API_KEY = 're_test';
+    process.env.RESEND_FROM = 'onboarding@resend.dev';
+    process.env.BOOKING_VIEW_SECRET = 'test-secret';
+    delete process.env.OWNER_EMAIL;
+    bookingRow.current = confirmedBooking();
+    settlement.value = {
+      captured: true,
+      capturedCents: 6000,
+      refundedCents: 0,
+      netCents: 6000,
+    };
+  });
+
+  it('sandbox From preusmjerava potvrdu gostu na testnu adresu', async () => {
+    await sendConfirmationEmail(emailData());
+    expect(send).toHaveBeenCalledTimes(1);
+    const payload = send.mock.calls[0][0];
+    expect(payload.from).toBe('onboarding@resend.dev');
+    expect(payload.to).toBe('ginkosobe3@gmail.com');
+    expect(payload.html).toContain('REZ-11111111');
+    expect(payload.html).toContain('Ginko 1');
+    expect(payload.html).toContain('120 €');
+    expect(payload.html).toContain('Uplaćeni depozit');
+    expect(payload.html).toContain('60 €');
+    expect(payload.html).toContain('Ostatak na dolasku');
+    expect(payload.html).toContain('14 dana');
+    expect(payload.html).toContain('depozit se ne vraća');
+    expect(payload.html).toContain('predviđenima zakonom');
+    expect(payload.html).toContain('info@ginko-sobe.com');
+    expect(payload.html).toContain(
+      'Besplatno otkazivanje i povrat depozita moguće je do 14 dana prije datuma dolaska. Za otkazivanja unutar 14 dana prije dolaska depozit se ne vraća, osim u slučajevima predviđenima zakonom. Zahtjev za otkaz pošaljite na e-mail objekta s brojem rezervacije.',
+    );
+  });
+
+  it('verificirani From šalje na stvarnu adresu gosta', async () => {
+    process.env.RESEND_FROM = 'Ginko Boutique Rooms & Wellness <info@ginko-sobe.com>';
+    await sendConfirmationEmail(emailData());
+    expect(send.mock.calls[0][0].to).toBe('gost@example.com');
+    expect(send.mock.calls[0][0].from).toContain('info@ginko-sobe.com');
+  });
+
+  it('slična adresa ne ostavlja sandbox preusmjeravanje', async () => {
+    for (const from of [
+      'info@ginko-sobe.com',
+      'not-onboarding@resend.dev',
+      'onboarding@resend.dev.evil.com',
+      'Ginko <info@ginko-sobe.com>',
+    ]) {
+      send.mockClear();
+      process.env.RESEND_FROM = from;
+      await sendConfirmationEmail(emailData());
+      expect(send.mock.calls[0][0].to).toBe('gost@example.com');
+    }
+  });
+
+  it('bez CAPTURED ili nakon povrata ne šalje nijedan automatski mail', async () => {
+    settlement.value = {
+      captured: false,
+      capturedCents: 0,
+      refundedCents: 0,
+      netCents: 0,
+    };
+    await notifyGuestBookingConfirmed(BOOKING_ID);
+    settlement.value = {
+      captured: true,
+      capturedCents: 6000,
+      refundedCents: 6000,
+      netCents: 0,
+    };
+    await notifyGuestBookingConfirmed(BOOKING_ID);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('predložak pokazuje naplaćeni iznos, ne planirani depozit', async () => {
+    bookingRow.current = confirmedBooking({ deposit: 50, total_price: 120 });
+    settlement.value = {
+      captured: true,
+      capturedCents: 6050,
+      refundedCents: 0,
+      netCents: 6050,
+    };
+    await notifyGuestBookingConfirmed(BOOKING_ID);
+    const html = send.mock.calls[0][0].html as string;
+    expect(html).toContain('60.50 €');
+    expect(html).toContain('59.50 €');
+    expect(html).not.toMatch(/(^|[^.\d])50 €/);
+  });
+
+  it('pending ne šalje ni gostu ni vlasniku', async () => {
+    await sendConfirmationEmail(emailData({ status: 'pending', depositPaid: false }));
+    await sendOwnerNewBookingNotification(
+      emailData({ status: 'pending', depositPaid: false }),
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('potvrđena rezervacija šalje oba maila samo na testnu adresu', async () => {
+    await notifyGuestBookingConfirmed(BOOKING_ID);
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const call of send.mock.calls) {
+      expect(call[0].from).toBe('onboarding@resend.dev');
+      expect(call[0].to).toBe('ginkosobe3@gmail.com');
+    }
+    const owner = send.mock.calls.find((call) =>
+      String(call[0].subject).includes('Ana Anić'),
+    );
+    expect(owner?.[0].html).toContain('REZ-11111111');
+    expect(owner?.[0].html).toContain('Uplaćeni depozit');
+    expect(owner?.[0].html).toContain('gost@example.com');
+  });
+
+  it('odbijeni mail gostu ne preskače obavijest vlasniku i baca grešku', async () => {
+    send.mockImplementation(async (payload: { subject: string }) => {
+      if (payload.subject.includes('Ana Anić')) {
+        return { data: { id: 'owner_1' }, error: null };
+      }
+      return { error: { message: 'sandbox rejected' } };
+    });
+    await expect(notifyGuestBookingConfirmed(BOOKING_ID)).rejects.toThrow(
+      'sandbox rejected',
+    );
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('engleski predložak nosi stvarni uvjet otkazivanja', async () => {
+    bookingRow.current = confirmedBooking({ locale: 'en' });
+    await sendConfirmationEmail(emailData({ locale: 'en' }));
+    const html = send.mock.calls[0][0].html as string;
+    expect(html).toContain(
+      'Free cancellation and deposit refund is available up to 14 days before arrival. Cancellations within 14 days of arrival are non-refundable except where required by law. Send cancellation requests by email with your booking reference.',
+    );
+  });
+
+  it('češki predložak nosi češke opće uvjete', async () => {
+    await sendConfirmationEmail(emailData({ locale: 'cs' }));
+    const html = send.mock.calls[0][0].html as string;
+    expect(html).toContain(
+      'Bezplatné storno a vrácení zálohy je možné do 14 dnů před příjezdem. Storno v posledních 14 dnech před příjezdem je bez náhrady zálohy, pokud zákon nestanoví jinak. Žádosti o storno posílejte e-mailem s číslem rezervace.',
+    );
+    expect(send.mock.calls[0][0].subject).toContain('Rezervace byla potvrzena');
+  });
+});

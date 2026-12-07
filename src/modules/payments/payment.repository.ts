@@ -75,6 +75,78 @@ export async function getPaymentIntentByBookingId(
   return data as PaymentIntent;
 }
 
+export type BookingCaptureSettlement = {
+  captured: boolean;
+  capturedCents: number;
+  refundedCents: number;
+  netCents: number;
+};
+
+/**
+ * Stvarno naplaćeno za rezervaciju: CAPTURED intent, charge transakcije
+ * minus uspjeli povrati. Ne koristi planirani booking.deposit.
+ */
+export async function getBookingCaptureSettlement(
+  bookingId: string,
+): Promise<BookingCaptureSettlement> {
+  const supabase = createServerSupabaseClient();
+  const { data: intents, error: intentError } = await supabase
+    .from('payment_intents')
+    .select('id, amount, metadata, created_at')
+    .eq('booking_id', bookingId)
+    .order('created_at', { ascending: false });
+  if (intentError) throw intentError;
+
+  const capturedIntent = (intents ?? []).find((row) => {
+    const meta = (row.metadata ?? {}) as Record<string, unknown>;
+    return String(meta.saferpay_status ?? '').toUpperCase() === 'CAPTURED';
+  });
+  if (!capturedIntent) {
+    return { captured: false, capturedCents: 0, refundedCents: 0, netCents: 0 };
+  }
+
+  const { data: txs, error: txError } = await supabase
+    .from('payment_transactions')
+    .select('type, amount, status, provider_transaction_id')
+    .eq('payment_intent_id', capturedIntent.id);
+  if (txError) throw txError;
+
+  const chargeCents = (txs ?? [])
+    .filter((tx) => tx.type === 'charge' && tx.status === 'succeeded')
+    .reduce((sum, tx) => sum + Number(tx.amount), 0);
+  const capturedCents = chargeCents > 0 ? chargeCents : Number(capturedIntent.amount);
+
+  const { data: refundOps, error: refundError } = await supabase
+    .from('saferpay_refund_operations')
+    .select('amount_cents, provider_refund_id')
+    .eq('payment_intent_id', capturedIntent.id)
+    .eq('status', 'succeeded');
+  if (refundError) throw refundError;
+
+  const refundIds = new Set(
+    (refundOps ?? [])
+      .map((op) => op.provider_refund_id)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0),
+  );
+  const ledgerCents = (refundOps ?? []).reduce(
+    (sum, op) => sum + Number(op.amount_cents),
+    0,
+  );
+  const legacyCents = (txs ?? [])
+    .filter(
+      (tx) =>
+        tx.type === 'refund' &&
+        tx.status === 'succeeded' &&
+        (tx.provider_transaction_id == null ||
+          !refundIds.has(String(tx.provider_transaction_id))),
+    )
+    .reduce((sum, tx) => sum + Number(tx.amount), 0);
+  const refundedCents = ledgerCents + legacyCents;
+  const netCents = Math.max(0, capturedCents - refundedCents);
+
+  return { captured: true, capturedCents, refundedCents, netCents };
+}
+
 export async function updatePaymentIntentStatus(
   providerId: string,
   status: PaymentIntentStatus,

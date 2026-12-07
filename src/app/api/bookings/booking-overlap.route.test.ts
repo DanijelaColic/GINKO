@@ -42,10 +42,6 @@ vi.mock('@/modules/myrent/myrent.pricing-config', () => ({
   usesMyRentStayPricing: () => false,
 }));
 
-vi.mock('@/lib/email', () => ({
-  sendOwnerNewBookingNotification: vi.fn(async () => undefined),
-}));
-
 import { POST } from './route';
 
 describe('guest booking overlap', () => {

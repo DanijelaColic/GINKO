@@ -5,7 +5,11 @@ import { createServerSupabaseClient } from '@/lib/supabase';
 import { isAdminAuthenticatedFromRequest } from '@/lib/admin-auth';
 import { getRoomBySlug } from '@/modules/rooms/room.repository';
 import { parseLocalDate, diffDays, calculatePrice } from '@/modules/booking/dates';
-import { sendConfirmationEmail, notifyGuestBookingConfirmed, bookingRowToEmailData } from '@/lib/email';
+import {
+  sendConfirmationEmail,
+  bookingRowToEmailData,
+  paidConfirmationAmounts,
+} from '@/lib/email';
 import { createBookingViewToken, getBookingConfirmationUrlFromRequest } from '@/lib/bookingConfirmation';
 import { checkBookingHardDeleteAllowed } from '@/modules/booking/booking-delete-policy';
 import {
@@ -116,6 +120,17 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     }
 
     if (booking.guest_email) {
+      const paid = await paidConfirmationAmounts(id);
+      if (!paid) {
+        return NextResponse.json(
+          {
+            error:
+              'Potvrda se šalje samo nakon CAPTURED naplate koja nije vraćena.',
+          },
+          { status: 409 },
+        );
+      }
+
       const token = createBookingViewToken(booking.id, booking.guest_email);
       const origin = request.headers.get('origin') ?? request.headers.get('referer');
       const confirmationUrl = getBookingConfirmationUrlFromRequest(
@@ -123,10 +138,18 @@ export async function PATCH(request: NextRequest, { params }: Params) {
         token,
         origin,
       );
+      const emailData = bookingRowToEmailData(booking as Record<string, unknown>, {
+        confirmationUrl,
+      });
+      emailData.deposit = paid.euros;
+      emailData.depositPaid = true;
 
-      await sendConfirmationEmail(
-        bookingRowToEmailData(booking as Record<string, unknown>, { confirmationUrl }),
-      ).catch((err) => console.error('[email] resend failed:', err));
+      try {
+        await sendConfirmationEmail(emailData);
+      } catch (err) {
+        console.error('[email] resend failed:', err);
+        return NextResponse.json({ error: 'Email nije poslan.' }, { status: 502 });
+      }
     }
     return NextResponse.json({ success: true });
   }
@@ -134,7 +157,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   const needsRecalc = updates.check_in || updates.check_out || updates.room_slug;
 
   let existing: Booking | null = null;
-  if (needsRecalc || updates.deposit_paid === true) {
+  if (needsRecalc) {
     const { data } = await supabase.from('bookings').select('*').eq('id', id).single();
     existing = data;
   }
@@ -173,17 +196,6 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     // Promjena datuma ili statusa u pending/confirmed može sudariti tuđu aktivnu rezervaciju.
     if (isBookingOverlapConflict(error)) return bookingOverlapConflictResponse();
     return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  // Bankovna uplata: gost prima potvrdu kad admin označi depozit kao plaćen
-  if (
-    existing &&
-    updates.deposit_paid === true &&
-    !existing.deposit_paid
-  ) {
-    void notifyGuestBookingConfirmed(id).catch((err) =>
-      console.error('[email] notifyGuestBookingConfirmed (admin):', err),
-    );
   }
 
   return NextResponse.json(data);

@@ -17,6 +17,7 @@ import {
   PROPERTY_MAP_URL,
 } from '@/modules/property/property-details.config';
 import { createServerSupabaseClient } from '@/lib/supabase';
+import { getBookingCaptureSettlement } from '@/modules/payments/payment.repository';
 import { createBookingViewToken, getBookingConfirmationUrl } from '@/lib/bookingConfirmation';
 import { getRoomDisplayName } from '@/modules/rooms/room.repository';
 
@@ -65,6 +66,23 @@ function getResend(): Resend | null {
 }
 
 const FROM = () => process.env.RESEND_FROM?.trim() ?? 'onboarding@resend.dev';
+
+const SANDBOX_FROM = 'onboarding@resend.dev';
+const SANDBOX_TO = 'ginkosobe3@gmail.com';
+
+function fromAddress(): string {
+  const raw = FROM();
+  const match = raw.match(/<([^>]+)>/);
+  const address = (match?.[1] ?? raw).trim().toLowerCase();
+  return address;
+}
+
+// onboarding@resend.dev smije samo na adresu Resend računa.
+// Verificirani From (kasnije info@) ide na stvarnog primatelja.
+function envelopeTo(intended: string): string {
+  if (fromAddress() === SANDBOX_FROM) return SANDBOX_TO;
+  return intended;
+}
 
 type FullData = BookingEmailData & {
   checkInStr: string;
@@ -131,22 +149,35 @@ export function bookingRowToEmailData(
   };
 }
 
-/** Obavijest vlasniku o novoj rezervaciji (bez emaila gostu). */
+/** Obavijest vlasniku tek za potvrđenu rezervaciju (nakon naplate). */
 export async function sendOwnerNewBookingNotification(data: BookingEmailData): Promise<void> {
+  if (data.status !== 'confirmed') {
+    console.warn(
+      '[email] skip owner notification — status is not confirmed:',
+      data.status,
+    );
+    return;
+  }
+
   const resend = getResend();
-  if (!resend) return;
+  if (!resend) {
+    throw new Error('Email servis nije konfiguriran');
+  }
 
   const d = buildFullData(data);
   const ref = d.reference ? ` ${d.reference}` : '';
 
   const result = await resend.emails.send({
     from: FROM(),
-    to: OWNER_INBOX(),
-    subject: `Nova rezervacija${ref} – ${d.guestName} | ${d.roomName}`,
+    to: envelopeTo(OWNER_INBOX()),
+    subject: `Rezervacija potvrđena${ref} – ${d.guestName} | ${d.roomName}`,
     html: ownerNewBookingHtml(d),
   });
 
-  if (result.error) console.error('[email] Owner email API error:', result.error);
+  if (result.error) {
+    console.error('[email] Owner email API error:', result.error);
+    throw new Error(result.error.message);
+  }
 }
 
 /** @deprecated Koristi sendOwnerNewBookingNotification */
@@ -191,7 +222,11 @@ export async function sendGuestQuestionNotification(
   }
 }
 
-/** Potvrda gostu nakon uspješnog plaćanja depozita — samo ako je status confirmed. */
+/**
+ * Oba automatska maila nakon potvrde: gost i vlasnik.
+ * Poziva se samo kad je CAS pending→confirmed uspio. Greška slanja se baca
+ * pozivatelju; ne dira status rezervacije ni naplatu.
+ */
 export async function notifyGuestBookingConfirmed(bookingId: string): Promise<void> {
   const supabase = createServerSupabaseClient();
   const { data: booking, error } = await supabase
@@ -204,7 +239,7 @@ export async function notifyGuestBookingConfirmed(bookingId: string): Promise<vo
 
   if (booking.status !== 'confirmed') {
     console.warn(
-      '[email] skip guest confirmation — booking not confirmed:',
+      '[email] skip confirmation emails — booking not confirmed:',
       bookingId,
       booking.status,
     );
@@ -219,14 +254,53 @@ export async function notifyGuestBookingConfirmed(bookingId: string): Promise<vo
     typeof booking.locale === 'string' ? booking.locale : 'hr',
   );
 
-  await sendConfirmationEmail(
-    bookingRowToEmailData(booking as Record<string, unknown>, { confirmationUrl }),
-  );
+  const paid = await paidConfirmationAmounts(bookingId);
+  if (!paid) return;
+
+  const emailData = bookingRowToEmailData(booking as Record<string, unknown>, {
+    confirmationUrl,
+  });
+  emailData.deposit = paid.euros;
+  emailData.depositPaid = true;
+  const failures: string[] = [];
+
+  try {
+    await sendConfirmationEmail(emailData);
+  } catch (err) {
+    console.error('[email] notify guest confirmation:', err);
+    failures.push(err instanceof Error ? err.message : 'guest confirmation failed');
+  }
+
+  try {
+    await sendOwnerNewBookingNotification(emailData);
+  } catch (err) {
+    console.error('[email] notify owner confirmation:', err);
+    failures.push(err instanceof Error ? err.message : 'owner notification failed');
+  }
+
+  if (failures.length > 0) {
+    throw new Error(failures.join('; '));
+  }
+}
+
+/** CAPTURED minus uspjeli povrati. null = nema što prikazati kao uplatu. */
+export async function paidConfirmationAmounts(
+  bookingId: string,
+): Promise<{ euros: number } | null> {
+  const settlement = await getBookingCaptureSettlement(bookingId);
+  if (!settlement.captured || settlement.netCents <= 0) return null;
+  return { euros: settlement.netCents / 100 };
+}
+
+export function formatEur(amount: number): string {
+  const cents = Math.round(amount * 100);
+  const euros = cents / 100;
+  return Number.isInteger(euros) ? `${euros} €` : `${euros.toFixed(2)} €`;
 }
 
 /** Ponovno slanje gostu (admin) — potvrda rezervacije. */
 export async function sendConfirmationEmail(data: BookingEmailData): Promise<void> {
-  if (data.status && data.status !== 'confirmed') {
+  if (data.status !== 'confirmed') {
     console.warn(
       '[email] skip confirmation email — status is not confirmed:',
       data.status,
@@ -235,7 +309,9 @@ export async function sendConfirmationEmail(data: BookingEmailData): Promise<voi
   }
 
   const resend = getResend();
-  if (!resend) return;
+  if (!resend) {
+    throw new Error('Email servis nije konfiguriran');
+  }
 
   const d = buildFullData(data);
   const locale = data.locale ?? 'hr';
@@ -243,7 +319,7 @@ export async function sendConfirmationEmail(data: BookingEmailData): Promise<voi
 
   const result = await resend.emails.send({
     from: FROM(),
-    to: data.guestEmail,
+    to: envelopeTo(data.guestEmail),
     subject:
       locale === 'en'
         ? `Booking confirmed${refBit} – ${d.roomName} | ${SITE_NAME}`
@@ -253,7 +329,10 @@ export async function sendConfirmationEmail(data: BookingEmailData): Promise<voi
     html: guestConfirmedHtml(d, locale),
   });
 
-  if (result.error) console.error('[email] Confirmation email failed:', result.error);
+  if (result.error) {
+    console.error('[email] Confirmation email failed:', result.error);
+    throw new Error(result.error.message);
+  }
 }
 
 // ── Shared HTML bits ──────────────────────────────────────────────
@@ -374,39 +453,31 @@ function guestsLabel(d: FullData, locale: Locale): string {
   return `${a}, ${c}`;
 }
 
-function paymentBlock(d: FullData, locale: Locale, forGuest: boolean): string {
-  const depositNote = forGuest
-    ? d.depositPaid
-      ? t(locale, {
-          hr: 'Depozit plaćen ✓',
-          en: 'Deposit paid ✓',
-          cs: 'Záloha zaplacena ✓',
-        })
-      : t(locale, {
-          hr: 'Depozit (uplata)',
-          en: 'Deposit',
-          cs: 'Záloha',
-        })
-    : d.depositPaid
-      ? t(locale, { hr: 'Depozit plaćen', en: 'Deposit paid', cs: 'Záloha zaplacena' })
-      : t(locale, {
-          hr: 'Depozit (čeka uplatu)',
-          en: 'Deposit (awaiting payment)',
-          cs: 'Záloha (čeká na platbu)',
-        });
+function paymentBlock(d: FullData, locale: Locale, _forGuest: boolean): string {
+  const depositNote = d.depositPaid
+    ? t(locale, {
+        hr: 'Uplaćeni depozit',
+        en: 'Deposit paid',
+        cs: 'Zaplacená záloha',
+      })
+    : t(locale, {
+        hr: 'Depozit (čeka uplatu)',
+        en: 'Deposit (awaiting payment)',
+        cs: 'Záloha (čeká na platbu)',
+      });
 
   return `
     <div style="background:#f2ede6;border-radius:8px;padding:16px;margin:20px 0;">
       <table style="width:100%;font-size:14px;border-collapse:collapse;">
-        ${row(t(locale, { hr: 'Ukupno', en: 'Total', cs: 'Celkem' }), `${d.totalPrice} €`, { accent: true })}
-        ${row(depositNote, `${d.deposit} €`, { strong: true })}
+        ${row(t(locale, { hr: 'Ukupno', en: 'Total', cs: 'Celkem' }), formatEur(d.totalPrice), { accent: true })}
+        ${row(depositNote, formatEur(d.deposit), { strong: true })}
         ${row(
           t(locale, {
             hr: 'Ostatak na dolasku',
             en: 'Balance on arrival',
             cs: 'Zbytek při příjezdu',
           }),
-          `${d.balance} €`,
+          formatEur(d.balance),
           { strong: true },
         )}
       </table>
@@ -491,6 +562,16 @@ function escapeHtml(s: string): string {
 
 // ── Templates ─────────────────────────────────────────────────────
 
+/** Isti tekst kao terms.cancellationBody, uz {days} = FREE_CANCELLATION_DAYS. */
+function cancellationCopy(locale: Locale, _reference: string | null): string {
+  const days = FREE_CANCELLATION_DAYS;
+  return t(locale, {
+    hr: `Besplatno otkazivanje i povrat depozita moguće je do ${days} dana prije datuma dolaska. Za otkazivanja unutar ${days} dana prije dolaska depozit se ne vraća, osim u slučajevima predviđenima zakonom. Zahtjev za otkaz pošaljite na e-mail objekta s brojem rezervacije.`,
+    en: `Free cancellation and deposit refund is available up to ${days} days before arrival. Cancellations within ${days} days of arrival are non-refundable except where required by law. Send cancellation requests by email with your booking reference.`,
+    cs: `Bezplatné storno a vrácení zálohy je možné do ${days} dnů před příjezdem. Storno v posledních ${days} dnech před příjezdem je bez náhrady zálohy, pokud zákon nestanoví jinak. Žádosti o storno posílejte e-mailem s číslem rezervace.`,
+  });
+}
+
 function guestConfirmedHtml(d: FullData, locale: Locale): string {
   const name = escapeHtml(guestFirstName(d));
   const greeting = t(locale, {
@@ -503,11 +584,7 @@ function guestConfirmedHtml(d: FullData, locale: Locale): string {
     en: 'Your booking is confirmed. We look forward to your stay.',
     cs: 'Vaše rezervace byla potvrzena. Těšíme se na váš pobyt.',
   });
-  const cancellation = t(locale, {
-    hr: `Besplatno otkazivanje i povrat depozita do ${FREE_CANCELLATION_DAYS} dana prije dolaska.`,
-    en: `Free cancellation and deposit refund up to ${FREE_CANCELLATION_DAYS} days before arrival.`,
-    cs: `Bezplatné storno a vrácení zálohy do ${FREE_CANCELLATION_DAYS} dnů před příjezdem.`,
-  });
+  const cancellation = cancellationCopy(locale, d.reference);
 
   const nightsLabel =
     locale === 'en'
@@ -533,6 +610,19 @@ function guestConfirmedHtml(d: FullData, locale: Locale): string {
       <p style="color:#166534;font-weight:600;margin:0 0 20px;font-size:16px;">✓ ${msg}</p>
 
       <table style="width:100%;font-size:14px;border-collapse:collapse;">
+        ${
+          d.reference
+            ? row(
+                t(locale, {
+                  hr: 'Broj rezervacije',
+                  en: 'Booking reference',
+                  cs: 'Číslo rezervace',
+                }),
+                d.reference,
+                { strong: true },
+              )
+            : ''
+        }
         ${row(t(locale, { hr: 'Soba', en: 'Room', cs: 'Pokoj' }), escapeHtml(d.roomName), { strong: true })}
         ${row(
           t(locale, { hr: 'Prijava', en: 'Check-in', cs: 'Příjezd' }),
@@ -597,7 +687,7 @@ function ownerNewBookingHtml(d: FullData): string {
 
   return emailShell(`
     <div style="background:#3a6b4a;padding:20px 24px;">
-      <h1 style="color:#fff;font-size:18px;margin:0;">Nova rezervacija</h1>
+      <h1 style="color:#fff;font-size:18px;margin:0;">Rezervacija potvrđena</h1>
       ${
         d.reference
           ? `<p style="color:#e8f0ea;margin:8px 0 0;font-size:13px;font-family:monospace;">${d.reference}</p>`
@@ -613,6 +703,7 @@ function ownerNewBookingHtml(d: FullData): string {
       </p>
 
       <table style="width:100%;font-size:14px;border-collapse:collapse;">
+        ${d.reference ? row('Broj rezervacije', d.reference, { strong: true }) : ''}
         ${row('Soba', escapeHtml(d.roomName), { strong: true })}
         ${row('Gost', escapeHtml(d.guestName), { strong: true })}
         ${row('Email', `<a href="mailto:${escapeHtml(d.guestEmail)}" style="color:#3a6b4a;">${escapeHtml(d.guestEmail)}</a>`)}
@@ -631,6 +722,8 @@ function ownerNewBookingHtml(d: FullData): string {
       </table>
 
       ${paymentBlock(d, locale, false)}
+
+      <p style="margin:0 0 8px;font-size:13px;color:#6b7a6e;line-height:1.6;">${cancellationCopy('hr', d.reference)}</p>
 
       ${
         d.notes

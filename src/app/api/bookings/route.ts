@@ -37,7 +37,6 @@ import {
   getBookingConfirmationPath,
   getBookingConfirmationUrlFromRequest,
 } from '@/lib/bookingConfirmation';
-import { sendOwnerNewBookingNotification } from '@/lib/email';
 import { holdUntilFrom } from '@/modules/payments/payment-hold.policy';
 import { getValidLocale } from '@/i18n/messages';
 import { isBookingOverlapConflict } from '@/modules/booking/booking-overlap';
@@ -301,37 +300,8 @@ export async function POST(request: NextRequest) {
       locale,
     );
 
-    // Email vlasniku odmah; gost prima potvrdu tek nakon plaćanja depozita
-    void sendOwnerNewBookingNotification({
-      guestName: guest_name,
-      guestEmail: guest_email,
-      guestPhone: guest_phone,
-      guestCountry: guest_country || null,
-      needsCrib: needs_crib === true,
-      needsExtraBed: autoExtraBed,
-      breakfastGuests: bfGuests,
-      includeWellness: isWellnessApartment,
-      isBusiness: is_business === true,
-      companyName: company_name || null,
-      vatId: vat_id || null,
-      bookingFor: booking_for || 'self',
-      guestStayingName: guest_staying_name || null,
-      roomName: room.name,
-      checkIn: checkInDate,
-      checkOut: checkOutDate,
-      nights,
-      totalPrice,
-      deposit,
-      bookingId: booking.id,
-      confirmationUrl,
-      locale,
-      adults: adultsCount,
-      children: childrenCount,
-      status: 'pending',
-      depositPaid: false,
-      notes: notes || null,
-      pricePerNight: avgPricePerNight,
-    }).catch((err) => console.error('[email] sendOwnerNewBookingNotification:', err));
+    // Mail gostu i vlasniku ide tek nakon CAPTURED + pending→confirmed.
+    // pending insert ne šalje obavijest.
 
     return NextResponse.json(
       { success: true, bookingId: booking.id, confirmationPath, confirmationUrl },

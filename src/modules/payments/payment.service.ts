@@ -75,7 +75,7 @@ function mapSaferpayTransactionStatus(
 
 /**
  * Nakon uspješne naplate: svježi re-check dostupnosti (isključujući vlastiti red),
- * zatim potvrda + email + MyRent sync queue.
+ * zatim potvrda + email gostu i vlasniku + MyRent sync queue.
  * Ako je termin zauzet / MyRent down: označi depozit plaćen, NE potvrđuj automatski,
  * NE šalji mail gostu, NE syncaj u MyRent (admin mora riješiti).
  * Ne mijenja Saferpay Capture — samo lokalnu potvrdu nakon plaćanja.
@@ -157,6 +157,8 @@ async function confirmBookingAfterPayment(
       );
     }
 
+    // Samo pobjednik CAS-a (pending→confirmed) šalje. Ponovljeni callback
+    // dobije confirmed=false i ne šalje drugi put. Greška maila ne dira naplatu.
     void notifyGuestBookingConfirmed(bookingId).catch((err) =>
       console.error(
         '[email] notifyGuestBookingConfirmed:',
