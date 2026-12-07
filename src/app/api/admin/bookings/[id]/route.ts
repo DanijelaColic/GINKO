@@ -17,6 +17,12 @@ import {
   isVercelPreviewEnv,
   previewWriteBlockedResponse,
 } from '@/lib/vercel-env';
+import {
+  ensureMyRentOutboundCancel,
+} from '@/modules/myrent/myrent.outbound-cancel';
+import { isMyRentOutboundCancelFeatureEnabled } from '@/modules/myrent/myrent.outbound-cancel-config';
+import { MYRENT_OUTBOUND_CANCEL_ADMIN_CONFIRM } from '@/modules/myrent/myrent.outbound-cancel.types';
+import { getMyRentSyncStore } from '@/modules/myrent/myrent.sync-store';
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -33,6 +39,67 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   const updates: Partial<Booking> & Record<string, unknown> = await request.json();
 
   const supabase = createServerSupabaseClient();
+
+  // Outbound cancel gate (MYRENT_OUTBOUND_CANCEL_ENABLED, default false).
+  // Isključen: ovaj blok se ne izvršava. PATCH status=cancelled ide postojećim
+  // putem ispod — Ginko se otkazuje lokalno, bez MyRent HTTP-a i bez 409.
+  // Uključen i postoji live MyRent rent: Ginko ostaje dok ensure ne potvrdi
+  // otkaz. Transport i dalje ne šalje rent_del / rent_status.
+  if (
+    updates.status === 'cancelled' &&
+    isMyRentOutboundCancelFeatureEnabled()
+  ) {
+    const sync = await getMyRentSyncStore().get(id);
+    const hasLiveRent =
+      sync?.status === 'live_ok' && Boolean(sync.myrentRentId?.trim());
+
+    if (hasLiveRent) {
+      const confirm =
+        typeof updates.confirmOutboundMyRentCancel === 'string'
+          ? updates.confirmOutboundMyRentCancel
+          : null;
+      const result = await ensureMyRentOutboundCancel({
+        bookingId: id,
+        adminConfirm: confirm,
+        dryRun: false,
+      });
+
+      const { data: booking } = await supabase
+        .from('bookings')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+
+      if (!result.ginkoCancelled) {
+        return NextResponse.json(
+          {
+            error:
+              result.adminAlert?.message ??
+              'MyRent otkazivanje nije potvrđeno — Ginko termin nije oslobođen.',
+            code: 'myrent_outbound_cancel_unconfirmed',
+            outboundCancel: {
+              status: result.record.status,
+              holdAvailability: result.record.holdAvailability,
+              myrentRentId: result.record.myrentRentId,
+              error: result.record.error,
+              adminConfirmRequired:
+                MYRENT_OUTBOUND_CANCEL_ADMIN_CONFIRM,
+            },
+            booking,
+          },
+          { status: 409 },
+        );
+      }
+
+      return NextResponse.json({
+        ...booking,
+        outboundCancel: {
+          status: result.record.status,
+          myrentCancelConfirmed: result.record.myrentCancelConfirmed,
+        },
+      });
+    }
+  }
 
   if (updates._resend_email === true) {
     const { data: booking } = await supabase.from('bookings').select('*').eq('id', id).single();
@@ -91,6 +158,9 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       updates.price_per_night = Math.round(priceData.totalPrice / nights);
     }
   }
+
+  // Nije stupac u bookings. Gate-off put ne smije poslati ovo u PostgREST.
+  delete updates.confirmOutboundMyRentCancel;
 
   const { data, error } = await supabase
     .from('bookings')

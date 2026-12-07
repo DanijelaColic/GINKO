@@ -44,6 +44,7 @@ import { DEPOSIT_PERCENT, bookingReference } from '@/modules/booking/booking.con
 import type { Booking } from '@/modules/booking/booking.types';
 import BookingTimeline from './BookingTimeline';
 import MyRentSyncIssuesBanner from './MyRentSyncIssuesBanner';
+import { MyRentOutboundCancelBanner } from './MyRentOutboundCancelBanner';
 import PaymentHoldAlertsBanner from './PaymentHoldAlertsBanner';
 import { ToastContainer, type ToastItem } from './Toast';
 import {
@@ -202,7 +203,10 @@ export default function AdminBookings() {
     router.refresh();
   };
 
-  const updateBooking = async (id: string, updates: Partial<Booking>) => {
+  const updateBooking = async (
+    id: string,
+    updates: Partial<Booking> & Record<string, unknown>,
+  ) => {
     setActionLoading(id);
     const res = await fetch(`/api/admin/bookings/${id}`, {
       method: 'PATCH',
@@ -215,9 +219,43 @@ export default function AdminBookings() {
       else if ('deposit_paid' in updates)
         showToast(updates.deposit_paid ? 'Depozit označen kao plaćen' : 'Depozit označen kao neplaćen');
     } else {
-      // API vraća tekst preklapanja; generički toast bi sakrio razlog odbijanja.
-      const data = (await res.json().catch(() => null)) as { error?: string } | null;
-      showToast(data?.error ?? 'Greška pri ažuriranju', 'error');
+      // API vraća tekst preklapanja / MyRent outbound cancel; generički toast bi sakrio razlog.
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+        code?: string;
+        outboundCancel?: { status?: string; holdAvailability?: boolean };
+      } | null;
+      // Gate uključen i live rent: prvi klik ostaje stari PATCH. Token se traži
+      // tek nakon 409. Gate isključen ne vraća ovaj kod, pa admin otkaz ostaje
+      // jedan klik i ne šalje tuđe polje u bookings.
+      if (
+        data?.code === 'myrent_outbound_cancel_unconfirmed' &&
+        updates.status === 'cancelled' &&
+        typeof updates.confirmOutboundMyRentCancel !== 'string'
+      ) {
+        const typed = window.prompt(
+          'MyRent otkazivanje nije potvrđeno — termin ostaje zauzet.\n\n' +
+            'Povrat novca NIJE uključen.\n\n' +
+            'Za nastavak upišite točno:\nI_CONFIRM_GINKO_AND_MYRENT_CANCEL',
+          '',
+        );
+        if (typed != null && typed.trim()) {
+          await updateBooking(id, {
+            ...updates,
+            confirmOutboundMyRentCancel: typed.trim(),
+          });
+          return;
+        }
+      }
+      if (data?.code === 'myrent_outbound_cancel_unconfirmed') {
+        showToast(
+          data.error ??
+            'MyRent otkazivanje nije potvrđeno — termin ostaje zauzet u Ginku.',
+          'error',
+        );
+      } else {
+        showToast(data?.error ?? 'Greška pri ažuriranju', 'error');
+      }
     }
     await fetchBookings();
     setActionLoading(null);
@@ -575,6 +613,7 @@ export default function AdminBookings() {
 
         {/* MyRent: rezervacije koje nisu live-sinkronizirane (mock ≠ uspjeh) */}
         <MyRentSyncIssuesBanner />
+        <MyRentOutboundCancelBanner />
 
         {/* Overlap warning */}
         {overlaps.length > 0 && (
@@ -1070,6 +1109,7 @@ export default function AdminBookings() {
                           onClick={() => updateBooking(booking.id, { status: 'cancelled' })}
                           disabled={actionLoading === booking.id}
                           className="flex items-center gap-1 text-xs bg-orange-50 text-orange-600 border border-orange-200 px-3 py-1.5 rounded-lg"
+                          title="Otkaži (MyRent sync odvojen od povrata novca)"
                         >
                           <X size={13} /> Otkaži
                         </button>
@@ -1275,7 +1315,7 @@ export default function AdminBookings() {
                                       updateBooking(booking.id, { status: 'cancelled' })
                                     }
                                     disabled={actionLoading === booking.id}
-                                    title="Otkaži rezervaciju"
+                                    title="Otkaži rezervaciju (MyRent sync ≠ refund)"
                                     className="p-1.5 rounded-lg text-orange-500 hover:bg-orange-50 transition-colors"
                                   >
                                     <X size={15} />
