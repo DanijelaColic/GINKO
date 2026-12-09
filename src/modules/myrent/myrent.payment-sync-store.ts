@@ -349,6 +349,15 @@ export function createMemoryMyRentPaymentSyncStore(): MyRentPaymentSyncStore {
       if (existing?.status === 'uncertain') {
         return { claimed: false, reason: 'already_claimed', existing };
       }
+      // Reclaim samo statusi bez poslanog HTTP-a (usklađeno s 026).
+      if (
+        existing &&
+        existing.status !== 'skipped_disabled' &&
+        existing.status !== 'failed' &&
+        existing.status !== 'pending'
+      ) {
+        return { claimed: false, reason: 'error', existing };
+      }
 
       const row: PaymentRefundStoreRow = {
         bookingId: input.bookingId,

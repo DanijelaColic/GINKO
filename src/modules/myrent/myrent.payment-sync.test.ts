@@ -9,6 +9,7 @@ import {
 import {
   buildMyRentPaymentAddRequestBody,
   normalizeMyRentPaymentAmount,
+  normalizeMyRentPaymentAmountFromCents,
   parseMyRentPaymentAddResponse,
 } from './myrent.payment-transport';
 import * as paymentTransport from './myrent.payment-transport';
@@ -20,7 +21,10 @@ import {
   ensureMyRentDepositPaymentSync,
   isMyRentPaymentSyncBlocked,
 } from './myrent.payment-sync';
-import { MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER } from './myrent.payment-sync.types';
+import {
+  MYRENT_PAYMENT_AMOUNT_INVALID,
+  MYRENT_PAYMENT_AMOUNT_TOO_MANY_DECIMALS,
+} from './myrent.payment-sync.types';
 import * as rentDepositRead from './myrent.rent-deposit-read';
 import * as syncStoreMod from './myrent.sync-store';
 
@@ -66,7 +70,18 @@ describe('normalizeMyRentPaymentAmount / buildMyRentPaymentAddRequestBody', () =
     });
   });
 
-  it('refund direction=0', () => {
+  it('refund direction=-1, pozitivan price', () => {
+    const body = buildMyRentPaymentAddRequestBody({
+      myrentRentId: '2521022',
+      depositAmount: 21,
+      paymentMethodId: 122675,
+      direction: -1,
+    });
+    expect(body.direction).toBe(-1);
+    expect(body.price).toBe(21);
+  });
+
+  it('legacy direction=0 i dalje gradi body (samo ledger kompatibilnost)', () => {
     const body = buildMyRentPaymentAddRequestBody({
       myrentRentId: '2521022',
       depositAmount: 21,
@@ -74,21 +89,75 @@ describe('normalizeMyRentPaymentAmount / buildMyRentPaymentAddRequestBody', () =
       direction: 0,
     });
     expect(body.direction).toBe(0);
-    expect(body.price).toBe(21);
   });
 
-  it('decimalni iznos je blocker (dokumentacija: int32, bez jasnog decimal formata)', () => {
+  it('prihvaća decimalne iznose (21.50, 12.35, 0.01) kao JSON number', () => {
     expect(normalizeMyRentPaymentAmount(21.5)).toEqual({
-      ok: false,
-      error: MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER,
+      ok: true,
+      amount: 21.5,
+      amountCents: 2150,
     });
-    expect(() =>
+    expect(normalizeMyRentPaymentAmount(12.35)).toEqual({
+      ok: true,
+      amount: 12.35,
+      amountCents: 1235,
+    });
+    expect(normalizeMyRentPaymentAmount(0.01)).toEqual({
+      ok: true,
+      amount: 0.01,
+      amountCents: 1,
+    });
+    expect(
       buildMyRentPaymentAddRequestBody({
         myrentRentId: '2521022',
         depositAmount: 21.5,
         paymentMethodId: 122675,
+        direction: -1,
+      }).price,
+    ).toBe(21.5);
+  });
+
+  it('cents putanja i floating-point šum oko 2 decimale', () => {
+    expect(normalizeMyRentPaymentAmountFromCents(2135)).toEqual({
+      ok: true,
+      amount: 21.35,
+      amountCents: 2135,
+    });
+    // Tipičan binary float oko 12.35
+    expect(normalizeMyRentPaymentAmount(12.35)).toMatchObject({
+      ok: true,
+      amount: 12.35,
+    });
+    expect(normalizeMyRentPaymentAmount(21.5 + Number.EPSILON)).toMatchObject({
+      ok: true,
+      amount: 21.5,
+    });
+  });
+
+  it('odbija nevaljane iznose bez tihog zaokruživanja', () => {
+    expect(normalizeMyRentPaymentAmount(0)).toEqual({
+      ok: false,
+      error: MYRENT_PAYMENT_AMOUNT_INVALID,
+    });
+    expect(normalizeMyRentPaymentAmount(-1)).toEqual({
+      ok: false,
+      error: MYRENT_PAYMENT_AMOUNT_INVALID,
+    });
+    expect(normalizeMyRentPaymentAmount(Number.NaN)).toEqual({
+      ok: false,
+      error: MYRENT_PAYMENT_AMOUNT_INVALID,
+    });
+    expect(normalizeMyRentPaymentAmount(21.501)).toEqual({
+      ok: false,
+      error: MYRENT_PAYMENT_AMOUNT_TOO_MANY_DECIMALS,
+    });
+    expect(() =>
+      buildMyRentPaymentAddRequestBody({
+        myrentRentId: '2521022',
+        depositAmount: 21.501,
+        paymentMethodId: 122675,
       }),
-    ).toThrow(MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER);
+    ).toThrow(MYRENT_PAYMENT_AMOUNT_TOO_MANY_DECIMALS);
   });
 });
 
@@ -598,7 +667,7 @@ describe('ensureMyRentDepositRefundSync', () => {
     setMyRentPaymentSyncStoreForTests(null);
   });
 
-  it('refund live_ok s direction=0; duplicate po provider_refund_id', async () => {
+  it('refund live_ok s direction=-1; duplicate po provider_refund_id', async () => {
     await seedConfirmedDeposit(21);
     process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
     process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
@@ -622,7 +691,7 @@ describe('ensureMyRentDepositRefundSync', () => {
     });
     expect(first?.record.status).toBe('live_ok');
     expect(transportSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ direction: 0, depositAmount: 21 }),
+      expect.objectContaining({ direction: -1, depositAmount: 21 }),
     );
 
     const second = await ensureMyRentDepositRefundSync({
@@ -858,5 +927,84 @@ describe('ensureMyRentDepositRefundSync', () => {
     });
     expect(result).toBeNull();
     expect(transportSpy).not.toHaveBeenCalled();
+  });
+
+  it('gate off → skipped_disabled bez HTTP; reclaim skipped_disabled šalje direction=-1', async () => {
+    await seedConfirmedDeposit(21.5);
+    delete process.env.MYRENT_PAYMENT_SYNC_ENABLED;
+
+    const gated = await ensureMyRentDepositRefundSync({
+      bookingId,
+      providerRefundId: 'refund_reclaim_disabled',
+      amountEur: 21.5,
+      myrentRentId: '2521022',
+    });
+    expect(gated?.record.status).toBe('skipped_disabled');
+    expect(transportSpy).not.toHaveBeenCalled();
+
+    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    vi.spyOn(
+      paymentSyncConfig,
+      'isMyRentPaymentSyncLiveAllowedForBooking',
+    ).mockReturnValue(true);
+    transportSpy.mockResolvedValue({
+      ok: true,
+      mode: 'live',
+      error: null,
+      confirmedLiveSync: true,
+      uncertain: false,
+    });
+
+    const reclaim = await ensureMyRentDepositRefundSync({
+      bookingId,
+      providerRefundId: 'refund_reclaim_disabled',
+      amountEur: 21.5,
+      myrentRentId: '2521022',
+    });
+    expect(reclaim?.record.status).toBe('live_ok');
+    expect(transportSpy).toHaveBeenCalledTimes(1);
+    expect(transportSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        direction: -1,
+        depositAmount: 21.5,
+      }),
+    );
+  });
+
+  it('uncertain i live_ok se ne reclaimaju; HTTP ostaje jedan', async () => {
+    await seedConfirmedDeposit(21);
+    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    vi.spyOn(
+      paymentSyncConfig,
+      'isMyRentPaymentSyncLiveAllowedForBooking',
+    ).mockReturnValue(true);
+    transportSpy.mockResolvedValue({
+      ok: false,
+      mode: 'live',
+      error: 'timeout',
+      confirmedLiveSync: false,
+      uncertain: true,
+    });
+
+    await ensureMyRentDepositRefundSync({
+      bookingId,
+      providerRefundId: 'refund_no_reclaim',
+      amountEur: 21,
+      myrentRentId: '2521022',
+    });
+    expect(
+      isMyRentPaymentRefundSyncBlocked({ status: 'uncertain' }).blocked,
+    ).toBe(true);
+
+    await ensureMyRentDepositRefundSync({
+      bookingId,
+      providerRefundId: 'refund_no_reclaim',
+      amountEur: 21,
+      myrentRentId: '2521022',
+    });
+    expect(transportSpy).toHaveBeenCalledTimes(1);
+    expect(transportSpy.mock.calls[0][0].direction).toBe(-1);
   });
 });

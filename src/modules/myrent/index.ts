@@ -156,12 +156,15 @@ export type {
 } from './myrent.payment-sync.types';
 export {
   MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER,
+  MYRENT_PAYMENT_AMOUNT_INVALID,
+  MYRENT_PAYMENT_AMOUNT_TOO_MANY_DECIMALS,
   MYRENT_PAYMENT_MANUAL_RECONCILE_CONFIRM,
 } from './myrent.payment-sync.types';
 export {
   buildMyRentPaymentAddRequestBody,
   executeLiveMyRentPaymentAdd,
   normalizeMyRentPaymentAmount,
+  normalizeMyRentPaymentAmountFromCents,
   parseMyRentPaymentAddResponse,
   transportMyRentPaymentAdd,
 } from './myrent.payment-transport';

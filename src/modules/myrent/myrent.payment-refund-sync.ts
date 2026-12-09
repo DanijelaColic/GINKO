@@ -1,7 +1,10 @@
 /**
- * MyRent payment_add direction=0 nakon potvrđenog Saferpay refunda.
+ * MyRent payment_add direction=-1 nakon potvrđenog Saferpay refunda.
  * Idempotency: provider_refund_id. Ne veže se na običan otkaz rezervacije.
  * Refund dopušten samo uz potvrđenu originalnu uplatu u MyRentu + atomic cap.
+ * Ne pokreće Saferpay refund. live_ok = API "ok" (prihvaćen zahtjev), ne
+ * neovisna provjera pojedinačnog knjiženja u MyRent UI/ledgeru.
+ * Legacy ledger redovi mogu imati direction=0; novi HTTP koristi samo -1.
  */
 
 import {
@@ -17,6 +20,7 @@ import type {
 import { getMyRentPaymentSyncStore } from './myrent.payment-sync-store';
 import {
   normalizeMyRentPaymentAmount,
+  normalizeMyRentPaymentAmountFromCents,
   transportMyRentPaymentAdd,
 } from './myrent.payment-transport';
 import { getMyRentSyncStore } from './myrent.sync-store';
@@ -339,7 +343,7 @@ export async function ensureMyRentDepositRefundSync(
     bookingId: input.bookingId,
     myrentRentId,
     depositAmount: amountCheck.amount,
-    direction: 0,
+    direction: -1,
   });
 
   if (transport.ok && transport.confirmedLiveSync) {
@@ -387,7 +391,9 @@ export async function queueMyRentRefundSyncAfterSaferpay(input: {
   try {
     if (!input.bookingId) return;
     if (!input.providerRefundId || input.amountCents <= 0) return;
-    const amountEur = input.amountCents / 100;
+    const fromCents = normalizeMyRentPaymentAmountFromCents(input.amountCents);
+    if (!fromCents.ok) return;
+    const amountEur = fromCents.amount;
     const result = await ensureMyRentDepositRefundSync({
       bookingId: input.bookingId,
       providerRefundId: input.providerRefundId,

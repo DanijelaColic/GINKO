@@ -1,11 +1,11 @@
 /**
- * Stvarni Postgres (PGlite) testovi za 018+022 SQL.
+ * Stvarni Postgres (PGlite) testovi za 018+022+026 SQL.
  * Odvojeno od Vitest mock/memory testova u myrent.payment-sync.test.ts.
  *
  * Ograničenje: PGlite je single-connection / single-threaded — nema pravih
  * paralelnih konekcija ni konkurentnih transakcija. Atomski ON CONFLICT WHERE
  * i FOR UPDATE se vjerificiraju serijski; true multi-connection race zahtijeva
- * Postgres server (npr. Docker), koji ovdje nije dostupan.
+ * embedded Postgres (BOOKING_OVERLAP_EMBEDDED_POSTGRES).
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const root = resolve(__dirname, '../../..');
 
-describe('PGlite: myrent payment_sync 022 (stvarni SQL)', () => {
+describe('PGlite: myrent payment_sync 022+026 (stvarni SQL)', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let db: any;
   let available = false;
@@ -42,9 +42,14 @@ describe('PGlite: myrent payment_sync 022 (stvarni SQL)', () => {
         resolve(root, 'supabase/migrations/022_myrent_payment_sync_one_shot_claim.sql'),
         'utf8',
       ).replace(/default gen_random_uuid\(\)/g, uuidDefault);
+      const sql026 = readFileSync(
+        resolve(root, 'supabase/migrations/026_myrent_payment_refund_direction.sql'),
+        'utf8',
+      );
 
       await db.exec(sql018);
       await db.exec(sql022);
+      await db.exec(sql026);
       available = true;
     } catch (err) {
       console.warn(
@@ -248,5 +253,94 @@ describe('PGlite: myrent payment_sync 022 (stvarni SQL)', () => {
       auth_ref_sel: false,
       svc_sel: true,
     });
+  });
+
+  it('026: novi claim direction=-1; legacy 0 ostaje; reclaim skipped_disabled → -1', async () => {
+    if (!available) return;
+    const booking = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1';
+    await db.query(`insert into bookings(id) values ($1::uuid)`, [booking]);
+    await db.query(
+      `insert into myrent_payment_sync (
+         booking_id,status,myrent_rent_id,payment_method_id,amount,myrent_payment_confirmed,currency_id
+       ) values ($1,'live_ok','2525194',122675,21.50,true,2)`,
+      [booking],
+    );
+
+    const fresh = await db.query(
+      `select claim_myrent_payment_refund_sync_attempt(
+         $1::uuid,'rf_new','2525194',122675,10.25::numeric,'N',2
+       ) as r`,
+      [booking],
+    );
+    expect(fresh.rows[0].r.claimed).toBe(true);
+    expect(Number(fresh.rows[0].r.row.direction)).toBe(-1);
+    expect(Number(fresh.rows[0].r.row.amount)).toBe(10.25);
+
+    // Legacy direction=0 (prije 026) i dalje valjan
+    await db.query(
+      `insert into myrent_payment_refund_sync (
+         booking_id,provider_refund_id,status,myrent_rent_id,payment_method_id,amount,direction
+       ) values ($1,'rf_legacy','skipped_disabled','2525194',122675,5.00,0)`,
+      [booking],
+    );
+    const legacy = await db.query(
+      `select direction, status from myrent_payment_refund_sync
+       where provider_refund_id='rf_legacy'`,
+    );
+    expect(Number(legacy.rows[0].direction)).toBe(0);
+
+    const reclaim = await db.query(
+      `select claim_myrent_payment_refund_sync_attempt(
+         $1::uuid,'rf_legacy','2525194',122675,5.00::numeric,'RE',2
+       ) as r`,
+      [booking],
+    );
+    expect(reclaim.rows[0].r.claimed).toBe(true);
+    expect(Number(reclaim.rows[0].r.row.direction)).toBe(-1);
+    expect(reclaim.rows[0].r.row.status).toBe('uncertain');
+
+    // uncertain se ne reclaima; direction ostaje -1
+    const blocked = await db.query(
+      `select claim_myrent_payment_refund_sync_attempt(
+         $1::uuid,'rf_legacy','2525194',122675,5.00::numeric,'RE2',2
+       ) as r`,
+      [booking],
+    );
+    expect(blocked.rows[0].r.claimed).toBe(false);
+    expect(blocked.rows[0].r.reason).toBe('already_claimed');
+
+    // live_ok se ne reclaima; direction=0 na starom uspješnom zapisu ostaje
+    await db.query(
+      `insert into myrent_payment_refund_sync (
+         booking_id,provider_refund_id,status,myrent_rent_id,payment_method_id,amount,direction
+       ) values ($1,'rf_live','live_ok','2525194',122675,1.00,0)`,
+      [booking],
+    );
+    const liveBlocked = await db.query(
+      `select claim_myrent_payment_refund_sync_attempt(
+         $1::uuid,'rf_live','2525194',122675,1.00::numeric,'L',2
+       ) as r`,
+      [booking],
+    );
+    expect(liveBlocked.rows[0].r.claimed).toBe(false);
+    expect(liveBlocked.rows[0].r.reason).toBe('already_synced');
+    const liveDir = await db.query(
+      `select direction from myrent_payment_refund_sync where provider_refund_id='rf_live'`,
+    );
+    expect(Number(liveDir.rows[0].direction)).toBe(0);
+
+    // direction=1 i dalje odbijen constraintom
+    let dirErr: string | null = null;
+    try {
+      await db.query(
+        `insert into myrent_payment_refund_sync (
+           booking_id,provider_refund_id,status,myrent_rent_id,payment_method_id,amount,direction
+         ) values ($1,'rf_bad','pending','2525194',122675,1,1)`,
+        [booking],
+      );
+    } catch (e) {
+      dirErr = e instanceof Error ? e.message : String(e);
+    }
+    expect(dirErr).toMatch(/direction|check/i);
   });
 });

@@ -1,7 +1,10 @@
 /**
  * MyRent payment_add transport (live HTTP, hard-gated).
  * Docs: https://myrent.readme.io/reference/add-payment
- * `price` je dokumentiran kao int32 — decimalni format nije nedvosmislen.
+ *
+ * Depozit: direction=1. Refund: direction=-1 (pozitivan price).
+ * `confirmedLiveSync` = API odgovor "ok" (prihvaćen zahtjev), ne neovisna
+ * provjera pojedinačnog knjiženja (rent_get nema payment retke).
  */
 
 import { isVercelPreviewEnv } from '@/lib/vercel-env';
@@ -12,7 +15,8 @@ import {
   isMyRentPaymentSyncLiveAllowedForBooking,
 } from './myrent.payment-sync-config';
 import {
-  MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER,
+  MYRENT_PAYMENT_AMOUNT_INVALID,
+  MYRENT_PAYMENT_AMOUNT_TOO_MANY_DECIMALS,
   type MyRentPaymentAddPayload,
 } from './myrent.payment-sync.types';
 
@@ -20,14 +24,24 @@ export type MyRentPaymentTransportResult = {
   ok: boolean;
   mode: 'mock' | 'live';
   error: string | null;
-  /** true samo nakon eksplicitnog "ok" odgovora */
+  /** true samo nakon eksplicitnog API "ok" (prihvaćanje zahtjeva, ne ledger audit) */
   confirmedLiveSync: boolean;
   uncertain: boolean;
   /** true ako HTTP request nije poslan (siguran retry) */
   requestNotSent?: boolean;
 };
 
-export type MyRentPaymentDirection = 0 | 1;
+/** 1 = receive/depozit, -1 = payout/refund. 0 = legacy ledger (bez novog HTTP-a). */
+export type MyRentPaymentDirection = -1 | 0 | 1;
+
+/** numeric(10,2) gornja granica. */
+const MYRENT_PAYMENT_AMOUNT_MAX = 99_999_999.99;
+
+/**
+ * Floating-point šum oko 2 decimalna mjesta (npr. 12.35 iz cents/100).
+ * Veća odstupanja = stvarna prekomjerna preciznost → odbij, ne zaokruži.
+ */
+const DECIMAL_EPS = 1e-9;
 
 function isTimeoutLikeError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? '');
@@ -35,27 +49,58 @@ function isTimeoutLikeError(err: unknown): boolean {
 }
 
 /**
- * Prihvaća samo cijeli euro iznos.
- * Ne zaokružuje i ne pretvara u cente — decimalni format nije dokumentiran.
+ * Prihvaća pozitivne iznose s najviše 2 stvarne decimale.
+ * Interno usklađuje preko centi; ne tiho zaokružuje nevaljane vrijednosti.
  */
 export function normalizeMyRentPaymentAmount(depositAmount: number): {
   ok: true;
   amount: number;
+  amountCents: number;
 } | {
   ok: false;
   error: string;
 } {
   const amount = Number(depositAmount);
   if (!Number.isFinite(amount) || amount <= 0) {
-    return { ok: false, error: 'Nevažeći iznos depozita za payment_add.' };
+    return { ok: false, error: MYRENT_PAYMENT_AMOUNT_INVALID };
   }
-  if (!Number.isInteger(amount)) {
-    return {
-      ok: false,
-      error: MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER,
-    };
+  if (amount > MYRENT_PAYMENT_AMOUNT_MAX) {
+    return { ok: false, error: MYRENT_PAYMENT_AMOUNT_INVALID };
   }
-  return { ok: true, amount };
+
+  const amountCents = Math.round(amount * 100);
+  if (amountCents < 1) {
+    return { ok: false, error: MYRENT_PAYMENT_AMOUNT_INVALID };
+  }
+
+  const normalized = amountCents / 100;
+  if (Math.abs(amount - normalized) > DECIMAL_EPS) {
+    return { ok: false, error: MYRENT_PAYMENT_AMOUNT_TOO_MANY_DECIMALS };
+  }
+
+  return { ok: true, amount: normalized, amountCents };
+}
+
+/** Preferirani ulaz kad je izvor već u centima (Saferpay). */
+export function normalizeMyRentPaymentAmountFromCents(amountCents: number): {
+  ok: true;
+  amount: number;
+  amountCents: number;
+} | {
+  ok: false;
+  error: string;
+} {
+  if (!Number.isFinite(amountCents) || !Number.isInteger(amountCents)) {
+    return { ok: false, error: MYRENT_PAYMENT_AMOUNT_INVALID };
+  }
+  if (amountCents < 1) {
+    return { ok: false, error: MYRENT_PAYMENT_AMOUNT_INVALID };
+  }
+  const amount = amountCents / 100;
+  if (amount > MYRENT_PAYMENT_AMOUNT_MAX) {
+    return { ok: false, error: MYRENT_PAYMENT_AMOUNT_INVALID };
+  }
+  return { ok: true, amount, amountCents };
 }
 
 export function buildMyRentPaymentAddRequestBody(input: {
@@ -73,7 +118,7 @@ export function buildMyRentPaymentAddRequestBody(input: {
     throw new Error(normalized.error);
   }
   const direction = input.direction ?? 1;
-  if (direction !== 0 && direction !== 1) {
+  if (direction !== -1 && direction !== 0 && direction !== 1) {
     throw new Error('Nevažeći MyRent payment direction.');
   }
   return {

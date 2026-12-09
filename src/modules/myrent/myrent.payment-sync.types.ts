@@ -31,10 +31,12 @@ export type MyRentPaymentSyncResult = {
 
 export type MyRentPaymentAddPayload = {
   rent_id: number;
+  /** Pozitivan EUR iznos (do 2 decimale). JSON number, ne string. */
   price: number;
   payment_method_id: number;
   currency_id: number;
   exchange: number;
+  /** 1=depozit, -1=refund. 0 samo legacy ledger. */
   direction: number;
   paid: 'Y' | 'N';
   price_with_tax?: 'Y' | 'N';
@@ -75,12 +77,19 @@ export type MyRentPaymentRefundSyncResult = {
   } | null;
 };
 
+/** Negativan, nula, ne-finite ili izvan numeric(10,2) raspona. */
+export const MYRENT_PAYMENT_AMOUNT_INVALID = 'myrent_payment_amount_invalid';
+
 /**
- * MyRent Add Payment docs tipiziraju `price` kao int32.
- * Decimalni format (npr. 21.50) nije nedvosmisleno dokumentiran → blocker.
+ * Više od 2 stvarne decimale (npr. 21.501).
+ * Ne koristi se za floating-point šum oko valjanih 2-decimalnih iznosa.
  */
+export const MYRENT_PAYMENT_AMOUNT_TOO_MANY_DECIMALS =
+  'myrent_payment_amount_too_many_decimals';
+
+/** @deprecated Koristi MYRENT_PAYMENT_AMOUNT_TOO_MANY_DECIMALS / INVALID. */
 export const MYRENT_PAYMENT_AMOUNT_DECIMAL_BLOCKER =
-  'myrent_payment_amount_decimal_undocumented';
+  MYRENT_PAYMENT_AMOUNT_TOO_MANY_DECIMALS;
 
 export const MYRENT_PAYMENT_MANUAL_RECONCILE_CONFIRM =
   'I_CONFIRM_MYRENT_PAYMENT_STATE';
