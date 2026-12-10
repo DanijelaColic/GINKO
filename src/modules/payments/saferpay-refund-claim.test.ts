@@ -294,6 +294,29 @@ describe('issueRefund claim-before-HTTP', () => {
     });
     expect(saferpayRequest).not.toHaveBeenCalled();
   });
+
+  it('cancelled booking ne blokira refund API (samo intent status + claim)', async () => {
+    // getPaymentIntentByDbId mock nema booking.status check — namjerno.
+    getTransactionsByPaymentIntentId.mockResolvedValue([]);
+    claimSaferpayRefundOperation.mockResolvedValue(baseClaim());
+    markSaferpayRefundHttpStarted.mockResolvedValue({ ok: true });
+    saferpayRequest.mockResolvedValue({
+      Transaction: { Id: 'ref_tx_cancel', Status: 'CAPTURED' },
+    });
+    completeSaferpayRefundOperation.mockResolvedValue({ ok: true });
+    queueMyRentRefundSyncAfterSaferpay.mockResolvedValue(undefined);
+
+    const issueRefund = await loadIssueRefund();
+    const result = await issueRefund({
+      paymentIntentDbId: 'pi_1',
+      amountCents: 1050,
+      operationId: 'op_cancel_ok',
+    });
+    expect(result.providerRefundId).toBe('ref_tx_cancel');
+    expect(saferpayRequest).toHaveBeenCalled();
+    // Zaštite od dvostrukog povrata ostaju na claim RPC-u.
+    expect(claimSaferpayRefundOperation).toHaveBeenCalled();
+  });
 });
 
 describe('Saferpay docs contracts (refund idempotency)', () => {

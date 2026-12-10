@@ -42,6 +42,27 @@ export function diffDays(later: Date, earlier: Date): number {
   return Math.round((later.getTime() - earlier.getTime()) / 86400000);
 }
 
+/**
+ * Broj noćenja između YYYY-MM-DD datuma (check_out - check_in).
+ * Koristi UTC kalendarske dane — bez lokalnog timezone/DST pomaka.
+ */
+export function nightsBetweenIsoDates(checkIn: string, checkOut: string): number {
+  const inMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(checkIn.trim());
+  const outMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(checkOut.trim());
+  if (!inMatch || !outMatch) return NaN;
+  const t0 = Date.UTC(
+    Number(inMatch[1]),
+    Number(inMatch[2]) - 1,
+    Number(inMatch[3]),
+  );
+  const t1 = Date.UTC(
+    Number(outMatch[1]),
+    Number(outMatch[2]) - 1,
+    Number(outMatch[3]),
+  );
+  return Math.round((t1 - t0) / 86_400_000);
+}
+
 /** Parsira "YYYY-MM-DD" bez timezone konverzije */
 export function parseLocalDate(str: string): Date {
   const [y, m, d] = str.split('-').map(Number);

@@ -1996,7 +1996,12 @@ function EditBookingModal({ booking, onClose, onSuccess }: EditModalProps) {
           {error && <p className="text-red-500 text-sm">{error}</p>}
 
           {/* Saferpay payment info */}
-          <BookingPaymentPanel bookingId={booking.id} depositEur={booking.deposit} />
+          <BookingPaymentPanel
+            bookingId={booking.id}
+            depositEur={booking.deposit}
+            totalPriceEur={booking.total_price}
+            bookingStatus={booking.status}
+          />
 
           <div className="flex gap-3 pt-4">
             <button

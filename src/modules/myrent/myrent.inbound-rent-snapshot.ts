@@ -16,10 +16,33 @@ export type MyRentRentSnapshot = {
   checkIn: string | null;
   checkOut: string | null;
   objectId: number | null;
+  /**
+   * Observed rent_get.price_sum (EUR u produkcijskim testovima).
+   * Ne koristi se za automatske overwrite bookings.total_price dok
+   * MyRent podrška ne potvrdi semantiku (extras/popusti/privremene vrijednosti).
+   */
+  priceSum: number | null;
+  currencyCode: string | null;
   /** true = dohvat nije pouzdan (auth/API/parse). */
   unclear: boolean;
   source: 'rent_get' | 'rent_list_active_only' | 'none';
 };
+
+/** Fail-closed parser za observed price_sum (bez overwrite semantike). */
+export function parseMyRentPriceSum(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+    // Max 2 decimale u centima — odbaci patologiju.
+    const cents = Math.round(raw * 100);
+    if (!Number.isFinite(cents) || cents < 0) return null;
+    return cents / 100;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const n = Number(raw.trim().replace(',', '.'));
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.round(n * 100) / 100;
+  }
+  return null;
+}
 
 function unwrapRentRow(raw: unknown): Record<string, unknown> | null {
   if (Array.isArray(raw)) {
@@ -58,6 +81,8 @@ export function parseMyRentRentSnapshot(raw: unknown): MyRentRentSnapshot {
       checkIn: null,
       checkOut: null,
       objectId: null,
+      priceSum: null,
+      currencyCode: null,
       unclear: true,
       source: 'none',
     };
@@ -73,12 +98,19 @@ export function parseMyRentRentSnapshot(raw: unknown): MyRentRentSnapshot {
     parseMyRentIsoDate(row.check_out);
   const objectId = parseMyRentObjectId(row.object_id);
   const active = parseRentActiveFlag(row);
+  const currencyRaw = row.currency_code;
+  const currencyCode =
+    typeof currencyRaw === 'string' && currencyRaw.trim()
+      ? currencyRaw.trim().toUpperCase()
+      : null;
 
   return {
     active,
     checkIn,
     checkOut,
     objectId,
+    priceSum: parseMyRentPriceSum(row.price_sum),
+    currencyCode,
     unclear: active === 'unknown',
     source: 'rent_get',
   };
@@ -114,6 +146,8 @@ export async function fetchMyRentRentSnapshot(
           checkIn: null,
           checkOut: null,
           objectId: null,
+          priceSum: null,
+          currencyCode: null,
           unclear: true,
           source: 'none',
         };
@@ -123,6 +157,8 @@ export async function fetchMyRentRentSnapshot(
         checkIn: null,
         checkOut: null,
         objectId: null,
+        priceSum: null,
+        currencyCode: null,
         unclear: true,
         source: 'none',
       };
@@ -162,6 +198,8 @@ export async function fetchMyRentRentSnapshot(
         checkIn: null,
         checkOut: null,
         objectId: null,
+        priceSum: null,
+        currencyCode: null,
         unclear: false,
         source: 'rent_list_active_only',
       };
@@ -178,6 +216,8 @@ export async function fetchMyRentRentSnapshot(
         checkIn: null,
         checkOut: null,
         objectId: null,
+        priceSum: null,
+        currencyCode: null,
         unclear: false,
         source: 'rent_list_active_only',
       };
@@ -188,6 +228,8 @@ export async function fetchMyRentRentSnapshot(
       checkIn: null,
       checkOut: null,
       objectId: null,
+      priceSum: null,
+      currencyCode: null,
       unclear: true,
       source: 'none',
     };
@@ -197,6 +239,8 @@ export async function fetchMyRentRentSnapshot(
       checkIn: null,
       checkOut: null,
       objectId: null,
+      priceSum: null,
+      currencyCode: null,
       unclear: true,
       source: 'none',
     };

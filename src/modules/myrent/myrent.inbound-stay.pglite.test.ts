@@ -29,6 +29,7 @@ describe('PGlite: myrent inbound stay 025 (shema + RLS grants)', () => {
           room_slug text not null,
           check_in date not null,
           check_out date not null,
+          nights integer not null default 1,
           status text not null default 'confirmed',
           deposit numeric not null default 0,
           deposit_paid boolean not null default false,
@@ -105,28 +106,31 @@ describe('PGlite: myrent inbound stay 025 (shema + RLS grants)', () => {
     });
   });
 
-  it('atomski stay UPDATE ne mijenja deposit / total_price', async ({ skip }) => {
+  it('atomski stay UPDATE ne mijenja deposit / total_price; ažurira nights', async ({
+    skip,
+  }) => {
     if (!available) skip();
     const inserted = await db.query(`
-      insert into bookings (room_slug, check_in, check_out, status, deposit, deposit_paid, total_price)
-      values ('ginko-1', '2027-01-15', '2027-01-18', 'confirmed', 120.5, true, 400)
+      insert into bookings (room_slug, check_in, check_out, nights, status, deposit, deposit_paid, total_price)
+      values ('ginko-1', '2027-01-15', '2027-01-18', 3, 'confirmed', 120.5, true, 400)
       returning id, deposit, deposit_paid, total_price
     `);
     const id = inserted.rows[0].id as string;
 
     await db.query(
       `update bookings
-          set check_in = $2, check_out = $3, room_slug = $4
+          set check_in = $2, check_out = $3, room_slug = $4, nights = $5
         where id = $1
           and status = 'confirmed'
           and check_in = '2027-01-15'
           and check_out = '2027-01-18'
-          and room_slug = 'ginko-1'`,
-      [id, '2027-01-20', '2027-01-22', 'ginko-2'],
+          and room_slug = 'ginko-1'
+          and nights = 3`,
+      [id, '2027-01-20', '2027-01-22', 'ginko-2', 2],
     );
 
     const after = await db.query(
-      `select check_in::text, check_out::text, room_slug, deposit, deposit_paid, total_price
+      `select check_in::text, check_out::text, room_slug, nights, deposit, deposit_paid, total_price
          from bookings where id = $1`,
       [id],
     );
@@ -134,44 +138,73 @@ describe('PGlite: myrent inbound stay 025 (shema + RLS grants)', () => {
       check_in: '2027-01-20',
       check_out: '2027-01-22',
       room_slug: 'ginko-2',
+      nights: 2,
       deposit_paid: true,
     });
     expect(Number(after.rows[0].deposit)).toBe(120.5);
     expect(Number(after.rows[0].total_price)).toBe(400);
   });
 
-  it('zastarjeli optimistic filter → 0 redova (paralelni / stale)', async ({
+  it('zastarjeli optimistic filter (uklj. nights) → 0 redova', async ({
     skip,
   }) => {
     if (!available) skip();
     const inserted = await db.query(`
-      insert into bookings (room_slug, check_in, check_out, status, deposit, deposit_paid, total_price)
-      values ('ginko-3', '2027-04-01', '2027-04-03', 'confirmed', 50, true, 100)
+      insert into bookings (room_slug, check_in, check_out, nights, status, deposit, deposit_paid, total_price)
+      values ('ginko-3', '2027-04-01', '2027-04-03', 2, 'confirmed', 50, true, 100)
       returning id
     `);
     const id = inserted.rows[0].id as string;
 
     const first = await db.query(
-      `update bookings set check_in = '2027-04-10', check_out = '2027-04-12'
-        where id = $1 and check_in = '2027-04-01' and check_out = '2027-04-03'
+      `update bookings set check_in = '2027-04-10', check_out = '2027-04-12', nights = 2
+        where id = $1 and check_in = '2027-04-01' and check_out = '2027-04-03' and nights = 2
         returning id`,
       [id],
     );
     expect(first.rows).toHaveLength(1);
 
     const stale = await db.query(
-      `update bookings set check_in = '2027-04-20', check_out = '2027-04-22'
-        where id = $1 and check_in = '2027-04-01' and check_out = '2027-04-03'
+      `update bookings set check_in = '2027-04-20', check_out = '2027-04-22', nights = 2
+        where id = $1 and check_in = '2027-04-01' and check_out = '2027-04-03' and nights = 2
         returning id`,
       [id],
     );
     expect(stale.rows).toHaveLength(0);
 
     const row = await db.query(
-      `select check_in::text, deposit from bookings where id = $1`,
+      `select check_in::text, deposit, nights from bookings where id = $1`,
       [id],
     );
     expect(row.rows[0].check_in).toBe('2027-04-10');
     expect(Number(row.rows[0].deposit)).toBe(50);
+  });
+
+  it('migracija 027 aditivno dodaje nights/price audit stupce', async ({
+    skip,
+  }) => {
+    if (!available) skip();
+    const sql027 = readFileSync(
+      resolve(root, 'supabase/migrations/027_inbound_stay_audit_nights_price.sql'),
+      'utf8',
+    );
+    await db.exec(sql027);
+    const cols = await db.query(`
+      select column_name from information_schema.columns
+      where table_schema = 'public' and table_name = 'myrent_inbound_stay_audit'
+        and column_name in (
+          'previous_nights','new_nights','previous_total_price','new_total_price',
+          'myrent_price_sum','myrent_currency_code'
+        )
+      order by column_name
+    `);
+    expect(cols.rows.map((r: { column_name: string }) => r.column_name)).toEqual([
+      'myrent_currency_code',
+      'myrent_price_sum',
+      'new_nights',
+      'new_total_price',
+      'previous_nights',
+      'previous_total_price',
+    ]);
   });
 });

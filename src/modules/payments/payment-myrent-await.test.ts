@@ -1,19 +1,27 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+/**
+ * Izolacija: vi.hoisted spy + jedan statički import (bez resetModules).
+ *
+ * Uzrok flakea u full suiteu:
+ * - dinamički import + vi.resetModules() ostavlja viseći poziv nakon timeouta
+ * - sljedeći test vidi spy×2 ili stvarni (ne-mock) queue koji visi na I/O
+ * Produkcijska payment logika nije mijenjana.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const queueSpy = vi.fn();
+const { queueSpy } = vi.hoisted(() => ({
+  queueSpy: vi.fn(),
+}));
 
 vi.mock('@/modules/myrent/myrent.booking-sync-hook', () => ({
   queueMyRentSyncAfterPayment: (...args: unknown[]) => queueSpy(...args),
 }));
 
+import { ensureMyRentSyncAfterSuccessfulPayment } from './payment.service';
+
 describe('ensureMyRentSyncAfterSuccessfulPayment', () => {
   beforeEach(() => {
     queueSpy.mockReset();
     queueSpy.mockResolvedValue(undefined);
-  });
-
-  afterEach(() => {
-    vi.resetModules();
   });
 
   it('await-a queueMyRentSyncAfterPayment', async () => {
@@ -23,9 +31,6 @@ describe('ensureMyRentSyncAfterSuccessfulPayment', () => {
       finished = true;
     });
 
-    const { ensureMyRentSyncAfterSuccessfulPayment } = await import(
-      './payment.service'
-    );
     await ensureMyRentSyncAfterSuccessfulPayment(
       '11111111-2222-3333-4444-555555555555',
     );
@@ -38,9 +43,6 @@ describe('ensureMyRentSyncAfterSuccessfulPayment', () => {
 
   it('MyRent greška se ne propagira (ne dira Saferpay ishod)', async () => {
     queueSpy.mockRejectedValue(new Error('MyRent timeout'));
-    const { ensureMyRentSyncAfterSuccessfulPayment } = await import(
-      './payment.service'
-    );
     await expect(
       ensureMyRentSyncAfterSuccessfulPayment(
         '11111111-2222-3333-4444-555555555555',

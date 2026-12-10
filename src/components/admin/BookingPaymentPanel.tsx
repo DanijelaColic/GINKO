@@ -7,6 +7,7 @@ import { Loader2, Copy, ExternalLink, RefreshCw, CheckCircle, XCircle, Clock, Ro
 import clsx from 'clsx';
 import { centsToEur } from '@/modules/payments/payment.types';
 import type { PaymentIntentStatus } from '@/modules/payments/payment.types';
+import type { BookingAdminFinancialSummary } from '@/modules/payments/payment.admin-financial';
 
 type PaymentRecord = {
   id: string;
@@ -53,10 +54,22 @@ type Props = {
   bookingId: string;
   /** Deposit amount in EUR (from booking.deposit) */
   depositEur: number;
+  /** Ugovorena ukupna cijena (bookings.total_price) */
+  totalPriceEur?: number;
+  /** Omogući refund UI i za cancelled booking s raspoloživim iznosom */
+  bookingStatus?: string;
 };
 
-export default function BookingPaymentPanel({ bookingId, depositEur }: Props) {
+export default function BookingPaymentPanel({
+  bookingId,
+  depositEur,
+  totalPriceEur,
+  bookingStatus,
+}: Props) {
   const [record, setRecord] = useState<PaymentRecord | null>(null);
+  const [financial, setFinancial] = useState<BookingAdminFinancialSummary | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
   const [generatingLink, setGeneratingLink] = useState(false);
   const [generatedUrl, setGeneratedUrl] = useState<string | null>(null);
@@ -73,10 +86,21 @@ export default function BookingPaymentPanel({ bookingId, depositEur }: Props) {
   const fetchPayment = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const res = await fetch(`/api/admin/payments?bookingId=${bookingId}`);
-    if (res.ok) {
-      const list = (await res.json()) as PaymentRecord[];
+    const [payRes, finRes] = await Promise.all([
+      fetch(`/api/admin/payments?bookingId=${bookingId}`),
+      fetch(`/api/admin/bookings/${bookingId}/financial-summary`),
+    ]);
+    if (payRes.ok) {
+      const list = (await payRes.json()) as PaymentRecord[];
       setRecord(list[0] ?? null); // latest
+    }
+    if (finRes.ok) {
+      const data = (await finRes.json()) as {
+        summary?: BookingAdminFinancialSummary;
+      };
+      setFinancial(data.summary ?? null);
+    } else {
+      setFinancial(null);
     }
     setLoading(false);
   }, [bookingId]);
@@ -216,21 +240,102 @@ export default function BookingPaymentPanel({ bookingId, depositEur }: Props) {
             </span>
           </div>
 
-          {/* Amounts */}
+          {/* Amounts — Ginko evidentirano vs kartični settlement */}
           <div className="grid grid-cols-2 gap-2 text-xs text-gray-600">
             <div>
-              <span className="text-gray-400">Iznos depozita</span>
+              <span className="text-gray-400">Evidentirana cijena u Ginku</span>
               <div className="font-semibold text-gray-800 mt-0.5">
-                {depositEur} €
+                {(financial?.totalPriceEur ?? totalPriceEur ?? '—')}
+                {(financial?.totalPriceEur != null || totalPriceEur != null) ? ' €' : ''}
               </div>
             </div>
             <div>
-              <span className="text-gray-400">Iznos transakcije</span>
+              <span className="text-gray-400">Ugovoreni depozit</span>
+              <div className="font-semibold text-gray-800 mt-0.5">
+                {financial?.depositEur ?? depositEur} €
+              </div>
+            </div>
+            <div>
+              <span className="text-gray-400">Kartično uplaćeno</span>
+              <div className="font-semibold text-gray-800 mt-0.5">
+                {financial?.cardSettlementKnown
+                  ? `${centsToEur(financial.cardCapturedCents).toFixed(2)} €`
+                  : 'Nepoznato'}
+              </div>
+            </div>
+            <div>
+              <span className="text-gray-400">Kartično vraćeno</span>
+              <div className="font-semibold text-gray-800 mt-0.5">
+                {financial?.cardSettlementKnown
+                  ? `${centsToEur(financial.cardRefundedCents).toFixed(2)} €`
+                  : 'Nepoznato'}
+              </div>
+            </div>
+            <div>
+              <span className="text-gray-400">Neto kartično</span>
+              <div className="font-semibold text-gray-800 mt-0.5">
+                {financial?.cardSettlementKnown
+                  ? `${centsToEur(financial.cardNetCents).toFixed(2)} €`
+                  : 'Nepoznato'}
+              </div>
+            </div>
+            <div>
+              <span className="text-gray-400">Preostalo / preplata (info)</span>
+              <div className="font-semibold text-gray-800 mt-0.5">
+                {financial?.remainingToPayCents != null
+                  ? financial.remainingToPayCents > 0
+                    ? `${centsToEur(financial.remainingToPayCents).toFixed(2)} € (info)`
+                    : financial.overpaymentCents && financial.overpaymentCents > 0
+                      ? `Preplata ${centsToEur(financial.overpaymentCents).toFixed(2)} € (info)`
+                      : '0,00 € (info)'
+                  : 'Nepoznato'}
+              </div>
+            </div>
+            <div className="col-span-2">
+              <span className="text-gray-400">Raspoloživo za kartični povrat</span>
+              <div className="font-semibold text-gray-800 mt-0.5">
+                {financial?.cardSettlementKnown
+                  ? `${centsToEur(financial.refundAvailableCents).toFixed(2)} €`
+                  : 'Nepoznato'}
+                <span className="font-normal text-gray-400">
+                  {' '}
+                  (uključuje pending/uncertain rezervacije)
+                </span>
+              </div>
+            </div>
+            <div className="col-span-2">
+              <span className="text-gray-400">Intent iznos (referenca)</span>
               <div className="font-semibold text-gray-800 mt-0.5">
                 {centsToEur(record.amount).toFixed(2)} {record.currency.toUpperCase()}
               </div>
             </div>
           </div>
+          {financial?.ginkoPriceSyncNote && (
+            <p className="text-[11px] text-gray-400 leading-snug">
+              {financial.ginkoPriceSyncNote}
+            </p>
+          )}
+          {financial?.balanceInformationalNote && (
+            <p className="text-[11px] text-gray-400 leading-snug">
+              {financial.balanceInformationalNote}
+            </p>
+          )}
+          {financial?.untrackedPaymentsNote && (
+            <p className="text-[11px] text-gray-400 leading-snug">
+              {financial.untrackedPaymentsNote}
+            </p>
+          )}
+          {financial?.priceMismatchWarning && (
+            <p className="text-[11px] text-amber-700/90 leading-snug">
+              {financial.priceMismatchWarning}
+            </p>
+          )}
+          {bookingStatus === 'cancelled' && (
+            <p className="text-[11px] text-amber-700 leading-snug">
+              Rezervacija je otkazana — kartični povrat i dalje moguć ako postoji
+              raspoloživi iznos. Promjena cijene ne pokreće automatski naplatu/povrat.
+            </p>
+          )}
 
           {/* Saferpay ID */}
           <div className="text-xs">
@@ -286,8 +391,9 @@ export default function BookingPaymentPanel({ bookingId, depositEur }: Props) {
           </>
         )}
 
-        {/* Refund — only for succeeded payments */}
-        {record?.status === 'succeeded' && (
+        {/* Refund — succeeded intent; cancelled booking OK ako ima raspoloživo */}
+        {record?.status === 'succeeded' &&
+          (financial == null || financial.refundAvailableCents > 0) && (
           <button
             onClick={() => setShowRefund((v) => !v)}
             className="flex items-center gap-1.5 text-xs border border-red-200 text-red-600 px-3 py-1.5 rounded-full hover:bg-red-50 transition-colors"
@@ -322,10 +428,12 @@ export default function BookingPaymentPanel({ bookingId, depositEur }: Props) {
               type="number"
               min="0.01"
               step="0.01"
-              max={(record.amount / 100).toFixed(2)}
+              max={(
+                (financial?.refundAvailableCents ?? record.amount) / 100
+              ).toFixed(2)}
               value={refundAmount}
               onChange={(e) => setRefundAmount(e.target.value)}
-              placeholder={`Max ${(record.amount / 100).toFixed(2)} € (prazno = puni povrat)`}
+              placeholder={`Max ${((financial?.refundAvailableCents ?? record.amount) / 100).toFixed(2)} € (prazno = puni raspoloživi)`}
               className="flex-1 border border-red-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-red-400 bg-white"
               disabled={refunding || Boolean(inFlightOperationId)}
             />
@@ -346,8 +454,8 @@ export default function BookingPaymentPanel({ bookingId, depositEur }: Props) {
             </button>
           </div>
           <p className="text-xs text-red-500">
-            Ova akcija je ireverzibilna. Prazno polje = puni povrat depozita.
-            Pri nejasnom ishodu ne ponavljajte klik.
+            Ova akcija je ireverzibilna. Prazno polje = puni raspoloživi povrat
+            (umanjen za pending/uncertain). Pri nejasnom ishodu ne ponavljajte klik.
           </p>
         </div>
       )}

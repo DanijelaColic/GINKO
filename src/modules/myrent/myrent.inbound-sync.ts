@@ -97,7 +97,9 @@ export async function listInboundSyncCandidatesFromSupabase(): Promise<
         status,
         check_in,
         check_out,
-        room_slug
+        room_slug,
+        nights,
+        total_price
       )
     `,
     )
@@ -116,6 +118,8 @@ export async function listInboundSyncCandidatesFromSupabase(): Promise<
           check_in?: string;
           check_out?: string;
           room_slug?: string;
+          nights?: number;
+          total_price?: number;
         }
       | {
           id?: string;
@@ -123,11 +127,16 @@ export async function listInboundSyncCandidatesFromSupabase(): Promise<
           check_in?: string;
           check_out?: string;
           room_slug?: string;
+          nights?: number;
+          total_price?: number;
         }[]
       | null;
 
     const booking = Array.isArray(bookingRaw) ? bookingRaw[0] : bookingRaw;
     if (!booking) continue;
+
+    const nightsRaw = Number(booking.nights);
+    const totalPriceRaw = Number(booking.total_price);
 
     const candidate = {
       bookingId: String(booking.id ?? row.booking_id),
@@ -135,6 +144,8 @@ export async function listInboundSyncCandidatesFromSupabase(): Promise<
       checkIn: String(booking.check_in ?? ''),
       checkOut: String(booking.check_out ?? ''),
       roomSlug: String(booking.room_slug ?? ''),
+      nights: Number.isFinite(nightsRaw) ? nightsRaw : 0,
+      totalPrice: Number.isFinite(totalPriceRaw) ? totalPriceRaw : 0,
       myrentRentId: String(row.myrent_rent_id ?? '').trim(),
       myrentRentGuid:
         typeof row.myrent_rent_guid === 'string' && row.myrent_rent_guid.trim()
@@ -169,6 +180,8 @@ export async function listInboundSyncCandidatesFromSupabase(): Promise<
       checkIn: candidate.checkIn,
       checkOut: candidate.checkOut,
       roomSlug: candidate.roomSlug,
+      nights: candidate.nights,
+      totalPrice: candidate.totalPrice,
       myrentRentId: candidate.myrentRentId,
       myrentRentGuid: candidate.myrentRentGuid,
       seenActiveAt: candidate.seenActiveAt,

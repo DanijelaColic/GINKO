@@ -7,6 +7,8 @@ import {
 import {
   applyInboundStayDecision,
   decideInboundStay,
+  isMyRentStayAudit027ColumnMissing,
+  isMyRentStaySchemaMissing,
   resolveInboundRoomSlug,
   stayIssueFromOutcome,
   type InboundStayCandidate,
@@ -20,6 +22,8 @@ const baseCandidate: InboundStayCandidate = {
   checkIn: '2027-01-15',
   checkOut: '2027-01-18',
   roomSlug: 'ginko-1',
+  nights: 3,
+  totalPrice: 390,
   myrentRentId: '2521369',
   myrentRentGuid: 'ca26d07c-e50f-11f1-af57-9c6b006df76b',
   seenActiveAt: '2026-11-20T18:16:22.763Z',
@@ -33,6 +37,8 @@ function snap(
     checkIn: '2027-01-15',
     checkOut: '2027-01-18',
     objectId: 16575,
+    priceSum: null,
+    currencyCode: null,
     unclear: false,
     source: 'rent_get',
     ...overrides,
@@ -52,9 +58,45 @@ describe('parseMyRentRentSnapshot', () => {
       checkIn: '2027-02-01',
       checkOut: '2027-02-04',
       objectId: 16575,
+      priceSum: null,
+      currencyCode: null,
       unclear: false,
       source: 'rent_get',
     });
+  });
+
+  it('observed price_sum s decimalama — bez overwrite semantike', () => {
+    const parsed = parseMyRentRentSnapshot({
+      active: 'Y',
+      date_from: '2027-02-01',
+      date_until: '2027-02-03',
+      object_id: 16575,
+      price_sum: '90,50',
+      currency_code: 'eur',
+    });
+    expect(parsed.priceSum).toBe(90.5);
+    expect(parsed.currencyCode).toBe('EUR');
+  });
+
+  it('neispravan price_sum → null (fail-closed za cijenu)', () => {
+    expect(
+      parseMyRentRentSnapshot({
+        active: 'Y',
+        date_from: '2027-02-01',
+        date_until: '2027-02-03',
+        object_id: 16575,
+        price_sum: 'abc',
+      }).priceSum,
+    ).toBeNull();
+    expect(
+      parseMyRentRentSnapshot({
+        active: 'Y',
+        date_from: '2027-02-01',
+        date_until: '2027-02-03',
+        object_id: 16575,
+        price_sum: -5,
+      }).priceSum,
+    ).toBeNull();
   });
 
   it('prihvaća from_date/until_date alias', () => {
@@ -134,6 +176,66 @@ describe('decideInboundStay', () => {
       checkIn: '2027-01-20',
       checkOut: '2027-01-22',
       roomSlug: 'ginko-1',
+      nights: 2,
+    });
+  });
+
+  it('produženje / skraćivanje → nights iz kalendarskih datuma', () => {
+    expect(
+      decideInboundStay({
+        bookingStatus: 'confirmed',
+        currentCheckIn: '2027-01-15',
+        currentCheckOut: '2027-01-18',
+        currentRoomSlug: 'ginko-1',
+        snapshot: snap({ checkIn: '2027-01-15', checkOut: '2027-01-20' }),
+        hasRentGuid: true,
+      }),
+    ).toMatchObject({ action: 'update', nights: 5 });
+    expect(
+      decideInboundStay({
+        bookingStatus: 'confirmed',
+        currentCheckIn: '2027-01-15',
+        currentCheckOut: '2027-01-18',
+        currentRoomSlug: 'ginko-1',
+        snapshot: snap({ checkIn: '2027-01-15', checkOut: '2027-01-16' }),
+        hasRentGuid: true,
+      }),
+    ).toMatchObject({ action: 'update', nights: 1 });
+  });
+
+  it('pomak termina bez promjene trajanja → update + isti nights', () => {
+    expect(
+      decideInboundStay({
+        bookingStatus: 'confirmed',
+        currentCheckIn: '2027-01-15',
+        currentCheckOut: '2027-01-18',
+        currentRoomSlug: 'ginko-1',
+        snapshot: snap({ checkIn: '2027-01-16', checkOut: '2027-01-19' }),
+        hasRentGuid: true,
+      }),
+    ).toEqual({
+      action: 'update',
+      checkIn: '2027-01-16',
+      checkOut: '2027-01-19',
+      roomSlug: 'ginko-1',
+      nights: 3,
+    });
+  });
+
+  it('samo price_sum promjena → skipped_unchanged (bez total_price overwrite)', () => {
+    const d = decideInboundStay({
+      bookingStatus: 'confirmed',
+      currentCheckIn: '2027-01-15',
+      currentCheckOut: '2027-01-18',
+      currentRoomSlug: 'ginko-1',
+      snapshot: snap({ priceSum: 90.5, currencyCode: 'EUR' }),
+      hasRentGuid: true,
+    });
+    expect(d).toMatchObject({
+      action: 'skip',
+      outcome: 'skipped_unchanged',
+      observedPriceSum: 90.5,
+      observedCurrencyCode: 'EUR',
     });
   });
 
@@ -152,6 +254,7 @@ describe('decideInboundStay', () => {
       checkIn: '2027-01-15',
       checkOut: '2027-01-18',
       roomSlug: 'ginko-2',
+      nights: 3,
     });
   });
 
@@ -231,6 +334,7 @@ describe('decideInboundStay', () => {
       checkIn: '2027-01-16',
       checkOut: '2027-01-18',
       roomSlug: 'ginko-spa-2',
+      nights: 2,
     });
   });
 
@@ -276,6 +380,39 @@ describe('stayIssueFromOutcome', () => {
   });
 });
 
+describe('isMyRentStaySchemaMissing (025 + 027)', () => {
+  it('prepoznaje 025 shemu', () => {
+    expect(
+      isMyRentStaySchemaMissing(
+        new Error('relation "myrent_inbound_stay_audit" does not exist'),
+      ),
+    ).toBe(true);
+    expect(isMyRentStaySchemaMissing(new Error('stay_sync_issue missing'))).toBe(
+      true,
+    );
+  });
+
+  it('prepoznaje 027 stupce', () => {
+    const err = new Error(
+      "Could not find the 'previous_nights' column of 'myrent_inbound_stay_audit' in the schema cache",
+    );
+    expect(isMyRentStaySchemaMissing(err)).toBe(true);
+    expect(isMyRentStayAudit027ColumnMissing(err)).toBe(true);
+    expect(
+      isMyRentStayAudit027ColumnMissing(
+        new Error("Could not find the 'myrent_price_sum' column"),
+      ),
+    ).toBe(true);
+  });
+
+  it('ne označava nevezane greške', () => {
+    expect(isMyRentStaySchemaMissing(new Error('connection reset'))).toBe(
+      false,
+    );
+    expect(isMyRentStayAudit027ColumnMissing(new Error('overlap'))).toBe(false);
+  });
+});
+
 describe('applyInboundStayDecision', () => {
   it('poziva apply samo za update i ne dira payment put', async () => {
     const applyStayUpdate = vi.fn(async () => ({ outcome: 'updated' as const }));
@@ -294,7 +431,10 @@ describe('applyInboundStayDecision', () => {
       checkIn: '2027-02-01',
       checkOut: '2027-02-03',
       roomSlug: 'ginko-1',
+      nights: 2,
       objectId: 16575,
+      observedPriceSum: null,
+      observedCurrencyCode: null,
     });
     expect(clearStayIssue).toHaveBeenCalledWith(baseCandidate.bookingId);
     expect(recordSkip).not.toHaveBeenCalled();
@@ -357,13 +497,16 @@ describe('applyInboundStayDecision', () => {
     expect(applyStayUpdate).toHaveBeenCalledTimes(1);
   });
 
-  it('atomski update šalje samo stay polja (bez payment/deposit)', async () => {
+  it('atomski update šalje stay+nights (bez payment/deposit/total_price overwrite)', async () => {
     const applyStayUpdate = vi.fn(async (params) => {
       expect(Object.keys(params).sort()).toEqual([
         'candidate',
         'checkIn',
         'checkOut',
+        'nights',
         'objectId',
+        'observedCurrencyCode',
+        'observedPriceSum',
         'roomSlug',
       ]);
       expect(params).not.toHaveProperty('deposit');
@@ -390,6 +533,7 @@ describe('applyInboundStayDecision', () => {
         checkIn: '2027-02-01',
         checkOut: '2027-02-03',
         roomSlug: 'ginko-2',
+        nights: 2,
       }),
     );
   });
