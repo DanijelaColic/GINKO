@@ -255,10 +255,12 @@ export async function runMyRentPaymentOneShotCli(
     return 1;
   }
 
+  // Ručni one-shot smije reclaimati skipped_disabled; Saferpay hook ne.
   const result = await ensureMyRentDepositPaymentSync({
     booking,
     myrentRentId: rentSync.myrentRentId,
     myrentRentGuid: rentSync.myrentRentGuid,
+    allowReclaimSkippedDisabled: true,
   });
 
   const out: PaymentOneShotResult = {

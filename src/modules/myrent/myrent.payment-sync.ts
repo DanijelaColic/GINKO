@@ -4,6 +4,7 @@
  */
 
 import type { BookingForMyRentSync } from './myrent.booking-payload';
+import { getBookingCaptureSettlement } from '@/modules/payments/payment.repository';
 import {
   explainMyRentPaymentSyncBlocked,
   getMyRentSaferpayPaymentMethodId,
@@ -17,14 +18,74 @@ import type {
 import { getMyRentPaymentSyncStore } from './myrent.payment-sync-store';
 import {
   normalizeMyRentPaymentAmount,
+  normalizeMyRentPaymentAmountFromCents,
   transportMyRentPaymentAdd,
 } from './myrent.payment-transport';
 import { fetchMyRentRentPaymentEvidence } from './myrent.rent-deposit-read';
+
+/**
+ * Knjiži samo ako booking.deposit (centi) === stvarno CAPTURED Saferpay iznos.
+ * Nepodudarnost / bez CAPTURED → ne šalji payment_add.
+ */
+export async function resolveMyRentDepositSyncAmount(booking: {
+  id: string;
+  deposit: number;
+}): Promise<
+  | { ok: true; amount: number; amountCents: number }
+  | { ok: false; error: string }
+> {
+  const depositCheck = normalizeMyRentPaymentAmount(Number(booking.deposit));
+  if (!depositCheck.ok) {
+    return { ok: false, error: depositCheck.error };
+  }
+
+  let settlement;
+  try {
+    settlement = await getBookingCaptureSettlement(booking.id);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'capture_settlement_read_failed';
+    return {
+      ok: false,
+      error: `capture_settlement_unavailable: ${message}`.slice(0, 500),
+    };
+  }
+
+  if (!settlement.captured || settlement.capturedCents < 1) {
+    return { ok: false, error: 'missing_captured_saferpay_amount' };
+  }
+
+  const capturedCheck = normalizeMyRentPaymentAmountFromCents(
+    settlement.capturedCents,
+  );
+  if (!capturedCheck.ok) {
+    return { ok: false, error: capturedCheck.error };
+  }
+
+  if (capturedCheck.amountCents !== depositCheck.amountCents) {
+    return {
+      ok: false,
+      error: `deposit_captured_mismatch:deposit_cents=${depositCheck.amountCents};captured_cents=${capturedCheck.amountCents}`,
+    };
+  }
+
+  return {
+    ok: true,
+    amount: capturedCheck.amount,
+    amountCents: capturedCheck.amountCents,
+  };
+}
 
 export type EnsureMyRentPaymentSyncInput = {
   booking: BookingForMyRentSync;
   myrentRentId: string;
   myrentRentGuid?: string | null;
+  /**
+   * Ručni one-shot CLI: dopušta reclaim skipped_disabled.
+   * Automatski Saferpay hook nikad ne smije reclaimati stare skipped_disabled
+   * zapise kad se gate uključi.
+   */
+  allowReclaimSkippedDisabled?: boolean;
 };
 
 function isRentSyncReady(
@@ -42,6 +103,7 @@ function toResult(
 
 export function isMyRentPaymentSyncBlocked(
   existing: Pick<MyRentPaymentSyncRecord, 'status'> | null,
+  opts?: { allowReclaimSkippedDisabled?: boolean },
 ): { blocked: boolean; reason: string | null } {
   if (!existing) return { blocked: false, reason: null };
   if (
@@ -54,6 +116,17 @@ export function isMyRentPaymentSyncBlocked(
     return {
       blocked: true,
       reason: 'uncertain — bez automatskog ponovnog payment_add.',
+    };
+  }
+  // skipped_disabled = gate je bio OFF / nije bilo livea. Uključivanje
+  // MYRENT_PAYMENT_SYNC_ENABLED ne smije automatski knjižiti stare uplate.
+  if (
+    existing.status === 'skipped_disabled' &&
+    !opts?.allowReclaimSkippedDisabled
+  ) {
+    return {
+      blocked: true,
+      reason: 'historical_skipped_disabled — bez auto reclaima.',
     };
   }
   return { blocked: false, reason: null };
@@ -140,7 +213,9 @@ export async function ensureMyRentDepositPaymentSync(
   const store = getMyRentPaymentSyncStore();
 
   const existing = await store.get(booking.id);
-  const block = isMyRentPaymentSyncBlocked(existing);
+  const block = isMyRentPaymentSyncBlocked(existing, {
+    allowReclaimSkippedDisabled: input.allowReclaimSkippedDisabled === true,
+  });
   if (block.blocked && existing) {
     return toResult(
       {
@@ -150,7 +225,10 @@ export async function ensureMyRentDepositPaymentSync(
           existing.status === 'skipped_already_paid'
             ? 'skipped_duplicate'
             : existing.status,
-        error: null,
+        error:
+          existing.status === 'skipped_disabled'
+            ? block.reason
+            : null,
         attemptedAt: now,
       },
       null,
@@ -207,7 +285,8 @@ export async function ensureMyRentDepositPaymentSync(
     );
   }
 
-  const amountCheck = normalizeMyRentPaymentAmount(Number(booking.deposit));
+  // Samo CAPTURED Saferpay iznos koji se podudara s booking.deposit.
+  const amountCheck = await resolveMyRentDepositSyncAmount(booking);
   if (!amountCheck.ok) {
     return softSkip('failed', amountCheck.error, methodId);
   }

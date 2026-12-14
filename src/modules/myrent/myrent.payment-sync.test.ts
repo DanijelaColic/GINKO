@@ -27,6 +27,17 @@ import {
 } from './myrent.payment-sync.types';
 import * as rentDepositRead from './myrent.rent-deposit-read';
 import * as syncStoreMod from './myrent.sync-store';
+import * as paymentRepository from '@/modules/payments/payment.repository';
+
+function mockCapturedMatchingDeposit(depositEur: number) {
+  const cents = Math.round(Number(depositEur) * 100);
+  vi.spyOn(paymentRepository, 'getBookingCaptureSettlement').mockResolvedValue({
+    captured: true,
+    capturedCents: cents,
+    refundedCents: 0,
+    netCents: cents,
+  });
+}
 
 function sampleBooking(
   overrides: Partial<BookingForMyRentSync> = {},
@@ -183,7 +194,9 @@ describe('ensureMyRentDepositPaymentSync', () => {
     vi.restoreAllMocks();
     transportSpy = vi.spyOn(paymentTransport, 'transportMyRentPaymentAdd');
     evidenceSpy = vi.spyOn(rentDepositRead, 'fetchMyRentRentPaymentEvidence');
+    mockCapturedMatchingDeposit(30);
     delete process.env.MYRENT_PAYMENT_SYNC_ENABLED;
+    delete process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED;
     delete process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID;
     delete process.env.MYRENT_PAYMENT_SYNC_ON_SAFERPAY_TEST;
     delete process.env.MYRENT_TEST_PAYMENT_SYNC_CONFIRM;
@@ -602,6 +615,7 @@ describe('ensureMyRentDepositPaymentSync', () => {
   it('postojeći rentId (skipped_duplicate rent put) i dalje može payment sync', async () => {
     process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
     process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    mockCapturedMatchingDeposit(21);
     vi.spyOn(
       paymentSyncConfig,
       'isMyRentPaymentSyncLiveAllowedForBooking',
@@ -622,6 +636,144 @@ describe('ensureMyRentDepositPaymentSync', () => {
     expect(result?.record.status).toBe('live_ok');
     expect(result?.record.myrentRentId).toBe('2525194');
     expect(result?.record.amount).toBe(21);
+  });
+
+  it('uključivanje gatea ne reclaima historical skipped_disabled bez allowReclaim', async () => {
+    process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    const gated = await ensureMyRentDepositPaymentSync({
+      booking: sampleBooking(),
+      myrentRentId: '2521022',
+    });
+    expect(gated?.record.status).toBe('skipped_disabled');
+    expect(transportSpy).not.toHaveBeenCalled();
+
+    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED = 'false';
+    vi.spyOn(
+      paymentSyncConfig,
+      'isMyRentPaymentSyncLiveAllowedForBooking',
+    ).mockReturnValue(true);
+    transportSpy.mockResolvedValue({
+      ok: true,
+      mode: 'live',
+      error: null,
+      confirmedLiveSync: true,
+      uncertain: false,
+    });
+
+    const reclaimBlocked = await ensureMyRentDepositPaymentSync({
+      booking: sampleBooking(),
+      myrentRentId: '2521022',
+    });
+    expect(reclaimBlocked?.record.status).toBe('skipped_disabled');
+    expect(transportSpy).not.toHaveBeenCalled();
+    expect(isMyRentPaymentSyncBlocked({ status: 'skipped_disabled' }).blocked).toBe(
+      true,
+    );
+
+    const forced = await ensureMyRentDepositPaymentSync({
+      booking: sampleBooking(),
+      myrentRentId: '2521022',
+      allowReclaimSkippedDisabled: true,
+    });
+    expect(forced?.record.status).toBe('live_ok');
+    expect(transportSpy).toHaveBeenCalledTimes(1);
+    expect(transportSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ direction: 1, depositAmount: 30 }),
+    );
+  });
+
+  it('uplate ON + povrati OFF: deposit sync radi; refund feature ostaje zatvoren', async () => {
+    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    delete process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED;
+    process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    mockCapturedMatchingDeposit(21.5);
+    vi.spyOn(
+      paymentSyncConfig,
+      'isMyRentPaymentSyncLiveAllowedForBooking',
+    ).mockReturnValue(true);
+    transportSpy.mockResolvedValue({
+      ok: true,
+      mode: 'live',
+      error: null,
+      confirmedLiveSync: true,
+      uncertain: false,
+    });
+
+    const deposit = await ensureMyRentDepositPaymentSync({
+      booking: sampleBooking({ deposit: 21.5 }),
+      myrentRentId: '2521022',
+    });
+    expect(deposit?.record.status).toBe('live_ok');
+    expect(deposit?.record.amount).toBe(21.5);
+    expect(transportSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ direction: 1, depositAmount: 21.5 }),
+    );
+    expect(paymentSyncConfig.isMyRentPaymentRefundSyncFeatureEnabled()).toBe(
+      false,
+    );
+    expect(
+      paymentSyncConfig.isMyRentPaymentRefundSyncLiveAllowedForBooking(
+        sampleBooking().id,
+      ),
+    ).toBe(false);
+  });
+
+  it('deposit ≠ CAPTURED → failed bez HTTP', async () => {
+    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    vi.spyOn(
+      paymentSyncConfig,
+      'isMyRentPaymentSyncLiveAllowedForBooking',
+    ).mockReturnValue(true);
+    vi.spyOn(paymentRepository, 'getBookingCaptureSettlement').mockResolvedValue(
+      {
+        captured: true,
+        capturedCents: 2100,
+        refundedCents: 0,
+        netCents: 2100,
+      },
+    );
+    transportSpy.mockResolvedValue({
+      ok: true,
+      mode: 'live',
+      error: null,
+      confirmedLiveSync: true,
+      uncertain: false,
+    });
+
+    const result = await ensureMyRentDepositPaymentSync({
+      booking: sampleBooking({ deposit: 30 }),
+      myrentRentId: '2521022',
+    });
+    expect(result?.record.status).toBe('failed');
+    expect(result?.record.error).toMatch(/deposit_captured_mismatch/);
+    expect(transportSpy).not.toHaveBeenCalled();
+  });
+
+  it('bez CAPTURED Saferpay → failed bez HTTP', async () => {
+    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    vi.spyOn(
+      paymentSyncConfig,
+      'isMyRentPaymentSyncLiveAllowedForBooking',
+    ).mockReturnValue(true);
+    vi.spyOn(paymentRepository, 'getBookingCaptureSettlement').mockResolvedValue(
+      {
+        captured: false,
+        capturedCents: 0,
+        refundedCents: 0,
+        netCents: 0,
+      },
+    );
+
+    const result = await ensureMyRentDepositPaymentSync({
+      booking: sampleBooking({ deposit: 30 }),
+      myrentRentId: '2521022',
+    });
+    expect(result?.record.status).toBe('failed');
+    expect(result?.record.error).toBe('missing_captured_saferpay_amount');
+    expect(transportSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -651,6 +803,9 @@ describe('ensureMyRentDepositRefundSync', () => {
     vi.restoreAllMocks();
     transportSpy = vi.spyOn(paymentTransport, 'transportMyRentPaymentAdd');
     delete process.env.VERCEL_ENV;
+    delete process.env.MYRENT_PAYMENT_SYNC_ENABLED;
+    delete process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED;
+    delete process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID;
     vi.spyOn(syncStoreMod, 'getMyRentSyncStore').mockReturnValue({
       get: async () =>
         ({
@@ -669,11 +824,11 @@ describe('ensureMyRentDepositRefundSync', () => {
 
   it('refund live_ok s direction=-1; duplicate po provider_refund_id', async () => {
     await seedConfirmedDeposit(21);
-    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED = 'true';
     process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
     vi.spyOn(
       paymentSyncConfig,
-      'isMyRentPaymentSyncLiveAllowedForBooking',
+      'isMyRentPaymentRefundSyncLiveAllowedForBooking',
     ).mockReturnValue(true);
     transportSpy.mockResolvedValue({
       ok: true,
@@ -722,11 +877,11 @@ describe('ensureMyRentDepositRefundSync', () => {
     });
     expect((await store.get(bookingId))?.myrentPaymentConfirmed).toBe(false);
 
-    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED = 'true';
     process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
     vi.spyOn(
       paymentSyncConfig,
-      'isMyRentPaymentSyncLiveAllowedForBooking',
+      'isMyRentPaymentRefundSyncLiveAllowedForBooking',
     ).mockReturnValue(true);
 
     const claimBlocked = await store.claimRefundOneShotAttempt({
@@ -754,11 +909,11 @@ describe('ensureMyRentDepositRefundSync', () => {
 
   it('višestruki djelomični refundi + uncertain ulaze u cap', async () => {
     await seedConfirmedDeposit(30);
-    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED = 'true';
     process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
     vi.spyOn(
       paymentSyncConfig,
-      'isMyRentPaymentSyncLiveAllowedForBooking',
+      'isMyRentPaymentRefundSyncLiveAllowedForBooking',
     ).mockReturnValue(true);
     transportSpy
       .mockResolvedValueOnce({
@@ -836,11 +991,11 @@ describe('ensureMyRentDepositRefundSync', () => {
 
   it('paralelni refund claim: samo jedan POST', async () => {
     await seedConfirmedDeposit(30);
-    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED = 'true';
     process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
     vi.spyOn(
       paymentSyncConfig,
-      'isMyRentPaymentSyncLiveAllowedForBooking',
+      'isMyRentPaymentRefundSyncLiveAllowedForBooking',
     ).mockReturnValue(true);
 
     let release!: () => void;
@@ -883,11 +1038,11 @@ describe('ensureMyRentDepositRefundSync', () => {
 
   it('Saferpay ok / MyRent fail → trajni uncertain + alert, bez ponovnog POST-a', async () => {
     await seedConfirmedDeposit(21);
-    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED = 'true';
     process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
     vi.spyOn(
       paymentSyncConfig,
-      'isMyRentPaymentSyncLiveAllowedForBooking',
+      'isMyRentPaymentRefundSyncLiveAllowedForBooking',
     ).mockReturnValue(true);
     transportSpy.mockResolvedValue({
       ok: false,
@@ -929,9 +1084,30 @@ describe('ensureMyRentDepositRefundSync', () => {
     expect(transportSpy).not.toHaveBeenCalled();
   });
 
+  it('payment sync ON ne uključuje refund; refund gate off → skipped_disabled', async () => {
+    await seedConfirmedDeposit(21);
+    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    delete process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED;
+    process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
+    vi.spyOn(
+      paymentSyncConfig,
+      'isMyRentPaymentSyncLiveAllowedForBooking',
+    ).mockReturnValue(true);
+
+    const gated = await ensureMyRentDepositRefundSync({
+      bookingId,
+      providerRefundId: 'refund_payment_on_refund_off',
+      amountEur: 21,
+      myrentRentId: '2521022',
+    });
+    expect(gated?.record.status).toBe('skipped_disabled');
+    expect(gated?.record.error).toBe('refund_disabled');
+    expect(transportSpy).not.toHaveBeenCalled();
+  });
+
   it('gate off → skipped_disabled bez HTTP; reclaim skipped_disabled šalje direction=-1', async () => {
     await seedConfirmedDeposit(21.5);
-    delete process.env.MYRENT_PAYMENT_SYNC_ENABLED;
+    delete process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED;
 
     const gated = await ensureMyRentDepositRefundSync({
       bookingId,
@@ -942,11 +1118,11 @@ describe('ensureMyRentDepositRefundSync', () => {
     expect(gated?.record.status).toBe('skipped_disabled');
     expect(transportSpy).not.toHaveBeenCalled();
 
-    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED = 'true';
     process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
     vi.spyOn(
       paymentSyncConfig,
-      'isMyRentPaymentSyncLiveAllowedForBooking',
+      'isMyRentPaymentRefundSyncLiveAllowedForBooking',
     ).mockReturnValue(true);
     transportSpy.mockResolvedValue({
       ok: true,
@@ -974,11 +1150,11 @@ describe('ensureMyRentDepositRefundSync', () => {
 
   it('uncertain i live_ok se ne reclaimaju; HTTP ostaje jedan', async () => {
     await seedConfirmedDeposit(21);
-    process.env.MYRENT_PAYMENT_SYNC_ENABLED = 'true';
+    process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED = 'true';
     process.env.MYRENT_PAYMENT_METHOD_SAFERPAY_ID = '122675';
     vi.spyOn(
       paymentSyncConfig,
-      'isMyRentPaymentSyncLiveAllowedForBooking',
+      'isMyRentPaymentRefundSyncLiveAllowedForBooking',
     ).mockReturnValue(true);
     transportSpy.mockResolvedValue({
       ok: false,

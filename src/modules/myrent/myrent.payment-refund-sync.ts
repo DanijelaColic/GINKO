@@ -8,10 +8,10 @@
  */
 
 import {
-  explainMyRentPaymentSyncBlocked,
+  explainMyRentPaymentRefundSyncBlocked,
   getMyRentSaferpayPaymentMethodId,
-  isMyRentPaymentSyncFeatureEnabled,
-  isMyRentPaymentSyncLiveAllowedForBooking,
+  isMyRentPaymentRefundSyncFeatureEnabled,
+  isMyRentPaymentRefundSyncLiveAllowedForBooking,
 } from './myrent.payment-sync-config';
 import type {
   MyRentPaymentRefundSyncRecord,
@@ -267,19 +267,19 @@ export async function ensureMyRentDepositRefundSync(
     });
   };
 
-  if (!isMyRentPaymentSyncFeatureEnabled() || methodId == null) {
+  if (!isMyRentPaymentRefundSyncFeatureEnabled() || methodId == null) {
     return softGateRecord(
       'skipped_disabled',
-      explainMyRentPaymentSyncBlocked(input.bookingId),
+      explainMyRentPaymentRefundSyncBlocked(input.bookingId),
       methodForPersist > 0 ? methodForPersist : 1,
       amount > 0 ? amount : 0.01,
     );
   }
 
-  if (!isMyRentPaymentSyncLiveAllowedForBooking(input.bookingId)) {
+  if (!isMyRentPaymentRefundSyncLiveAllowedForBooking(input.bookingId)) {
     return softGateRecord(
       'skipped_disabled',
-      explainMyRentPaymentSyncBlocked(input.bookingId),
+      explainMyRentPaymentRefundSyncBlocked(input.bookingId),
       methodId,
       amount > 0 ? amount : 0.01,
     );

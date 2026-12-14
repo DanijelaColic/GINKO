@@ -169,7 +169,16 @@ describe.skipIf(!embeddedPath)('booking overlap exclusion u Postgresu', () => {
       const fulfilled = results.filter((result) => result.status === 'fulfilled');
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(1);
-      expect((rejected[0] as PromiseRejectedResult).reason.code).toBe('23P01');
+      // 23P01 = exclusion_violation; 40P01 = deadlock (oba su valjan ishod
+      // istodobnog INSERT-a na GiST exclusion — jedan prođe, drugi ne).
+      const code = (rejected[0] as PromiseRejectedResult).reason.code;
+      expect(['23P01', '40P01']).toContain(code);
+      const remaining = await client.query(
+        `select count(*)::int as n from bookings
+         where room_slug = 'ginko-3'
+           and check_in >= '2027-08-01' and check_out <= '2027-08-05'`,
+      );
+      expect(remaining.rows[0]?.n).toBe(1);
     } finally {
       await first.end();
       await second.end();

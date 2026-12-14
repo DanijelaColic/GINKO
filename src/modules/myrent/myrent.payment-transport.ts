@@ -12,6 +12,7 @@ import { getMyRentConfig } from './myrent.config';
 import { MyRentApiError, myrentRequest } from './myrent.client';
 import {
   getMyRentSaferpayPaymentMethodId,
+  isMyRentPaymentRefundSyncLiveAllowedForBooking,
   isMyRentPaymentSyncLiveAllowedForBooking,
 } from './myrent.payment-sync-config';
 import {
@@ -33,6 +34,17 @@ export type MyRentPaymentTransportResult = {
 
 /** 1 = receive/depozit, -1 = payout/refund. 0 = legacy ledger (bez novog HTTP-a). */
 export type MyRentPaymentDirection = -1 | 0 | 1;
+
+function isLivePaymentAddAllowedForDirection(
+  bookingId: string,
+  direction: MyRentPaymentDirection | undefined,
+): boolean {
+  // direction=-1 = povrat; odvojeni gate (default OFF).
+  if (direction === -1) {
+    return isMyRentPaymentRefundSyncLiveAllowedForBooking(bookingId);
+  }
+  return isMyRentPaymentSyncLiveAllowedForBooking(bookingId);
+}
 
 /** numeric(10,2) gornja granica. */
 const MYRENT_PAYMENT_AMOUNT_MAX = 99_999_999.99;
@@ -173,7 +185,12 @@ export async function executeLiveMyRentPaymentAdd(params: {
     };
   }
 
-  if (!isMyRentPaymentSyncLiveAllowedForBooking(params.bookingId)) {
+  if (
+    !isLivePaymentAddAllowedForDirection(
+      params.bookingId,
+      params.direction,
+    )
+  ) {
     return {
       ok: false,
       mode: 'live',
@@ -301,7 +318,9 @@ export async function transportMyRentPaymentAdd(params: {
       requestNotSent: true,
     };
   }
-  if (isMyRentPaymentSyncLiveAllowedForBooking(params.bookingId)) {
+  if (
+    isLivePaymentAddAllowedForDirection(params.bookingId, params.direction)
+  ) {
     return executeLiveMyRentPaymentAdd(params);
   }
   return {

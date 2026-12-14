@@ -1,6 +1,7 @@
 /**
- * Gate za MyRent payment_add (depozit / refund).
- * Default: isključeno. TEST Saferpay zahtijeva zasebnu potvrdu.
+ * Gate za MyRent payment_add.
+ * Uplate (direction=1) i povrati (direction=-1) imaju odvojene feature flage.
+ * Default: oboje isključeno. TEST Saferpay zahtijeva zasebnu potvrdu.
  * Vercel Preview nikad ne smije slati stvarne payment_add zahtjeve.
  */
 
@@ -35,8 +36,17 @@ function parseBool(raw: string | undefined, defaultValue: boolean): boolean {
   return defaultValue;
 }
 
+/** Automatsko knjiženje CAPTURED Saferpay uplata (payment_add direction=1). */
 export function isMyRentPaymentSyncFeatureEnabled(): boolean {
   return parseBool(process.env.MYRENT_PAYMENT_SYNC_ENABLED, false);
+}
+
+/**
+ * Automatsko knjiženje Saferpay povrata u MyRent (payment_add direction=-1).
+ * Odvojeno od uplata — default OFF; ostaje OFF dok vlasnica ručno knjiži povrate.
+ */
+export function isMyRentPaymentRefundSyncFeatureEnabled(): boolean {
+  return parseBool(process.env.MYRENT_PAYMENT_REFUND_SYNC_ENABLED, false);
 }
 
 export function getMyRentSaferpayPaymentMethodId(): number | null {
@@ -68,16 +78,8 @@ function isProductionPaymentSyncExplicitlyAllowed(): boolean {
   return confirm === MYRENT_PRODUCTION_PAYMENT_SYNC_CONFIRM_TOKEN;
 }
 
-/**
- * Smije li se poslati stvarni HTTP payment_add za ovaj booking?
- * Zahtijeva: feature flag, payment method ID, rent write gate + scope potvrdu.
- * Preview deployment: uvijek false.
- */
-export function isMyRentPaymentSyncLiveAllowedForBooking(
-  bookingId: string,
-): boolean {
+function isPaymentSyncConfirmAndWriteOpen(bookingId: string): boolean {
   if (isVercelPreviewEnv()) return false;
-  if (!isMyRentPaymentSyncFeatureEnabled()) return false;
   if (getMyRentSaferpayPaymentMethodId() == null) return false;
   if (!isMyRentLiveWriteAllowedForBooking(bookingId)) return false;
 
@@ -95,19 +97,42 @@ export function isMyRentPaymentSyncLiveAllowedForBooking(
   return isProductionPaymentSyncExplicitlyAllowed();
 }
 
+/**
+ * Smije li se poslati stvarni HTTP payment_add (uplata, direction=1) za ovaj booking?
+ * Zahtijeva: payment feature flag, payment method ID, rent write gate + scope potvrdu.
+ * Preview deployment: uvijek false.
+ */
+export function isMyRentPaymentSyncLiveAllowedForBooking(
+  bookingId: string,
+): boolean {
+  if (!isMyRentPaymentSyncFeatureEnabled()) return false;
+  return isPaymentSyncConfirmAndWriteOpen(bookingId);
+}
+
+/**
+ * Smije li se poslati stvarni HTTP payment_add (povrat, direction=-1)?
+ * Zahtijeva zaseban MYRENT_PAYMENT_REFUND_SYNC_ENABLED (default false).
+ */
+export function isMyRentPaymentRefundSyncLiveAllowedForBooking(
+  bookingId: string,
+): boolean {
+  if (!isMyRentPaymentRefundSyncFeatureEnabled()) return false;
+  return isPaymentSyncConfirmAndWriteOpen(bookingId);
+}
+
 export type MyRentPaymentSyncSkipReason =
   | 'disabled'
+  | 'refund_disabled'
   | 'missing_method_id'
   | 'rent_gate_closed'
   | 'saferpay_test_blocked'
   | 'missing_confirm'
   | 'preview_blocked';
 
-export function explainMyRentPaymentSyncBlocked(
+function explainSharedPaymentSyncBlocked(
   bookingId: string,
-): MyRentPaymentSyncSkipReason {
+): MyRentPaymentSyncSkipReason | null {
   if (isVercelPreviewEnv()) return 'preview_blocked';
-  if (!isMyRentPaymentSyncFeatureEnabled()) return 'disabled';
   if (getMyRentSaferpayPaymentMethodId() == null) return 'missing_method_id';
   if (!isMyRentLiveWriteAllowedForBooking(bookingId)) return 'rent_gate_closed';
   if (isSaferpayTestEnvironment() && !isTestPaymentSyncExplicitlyAllowed()) {
@@ -119,5 +144,19 @@ export function explainMyRentPaymentSyncBlocked(
   ) {
     return 'missing_confirm';
   }
-  return 'disabled';
+  return null;
+}
+
+export function explainMyRentPaymentSyncBlocked(
+  bookingId: string,
+): MyRentPaymentSyncSkipReason {
+  if (!isMyRentPaymentSyncFeatureEnabled()) return 'disabled';
+  return explainSharedPaymentSyncBlocked(bookingId) ?? 'disabled';
+}
+
+export function explainMyRentPaymentRefundSyncBlocked(
+  bookingId: string,
+): MyRentPaymentSyncSkipReason {
+  if (!isMyRentPaymentRefundSyncFeatureEnabled()) return 'refund_disabled';
+  return explainSharedPaymentSyncBlocked(bookingId) ?? 'refund_disabled';
 }

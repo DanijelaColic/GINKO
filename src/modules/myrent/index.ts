@@ -127,8 +127,11 @@ export type {
 } from './myrent.types';
 
 export {
+  explainMyRentPaymentRefundSyncBlocked,
   explainMyRentPaymentSyncBlocked,
   getMyRentSaferpayPaymentMethodId,
+  isMyRentPaymentRefundSyncFeatureEnabled,
+  isMyRentPaymentRefundSyncLiveAllowedForBooking,
   isMyRentPaymentSyncFeatureEnabled,
   isMyRentPaymentSyncLiveAllowedForBooking,
   MYRENT_PRODUCTION_PAYMENT_SYNC_CONFIRM_TOKEN,

@@ -614,6 +614,15 @@ export default function AdminBookings() {
         {/* MyRent: rezervacije koje nisu live-sinkronizirane (mock ≠ uspjeh) */}
         <MyRentSyncIssuesBanner />
         <MyRentOutboundCancelBanner />
+        <div className="mb-6 rounded-xl border border-stone-200 bg-stone-50 px-5 py-3 text-xs text-stone-600">
+          <p className="font-medium text-stone-700">Otkazivanje i povrati</p>
+          <p className="mt-1 leading-relaxed">
+            Službeno otkazivanje rezervacije radi se u MyRentu (Ginko zatim
+            sinkronizira status i oslobađa termin). Kartični povrat pokreće se
+            ovdje u Ginko administraciji; automatsko knjiženje povrata u MyRent
+            je isključeno — uspješan povrat evidentirajte ručno u MyRentu.
+          </p>
+        </div>
 
         {/* Overlap warning */}
         {overlaps.length > 0 && (
@@ -1106,10 +1115,19 @@ export default function AdminBookings() {
                       )}
                       {booking.status !== 'cancelled' && (
                         <button
-                          onClick={() => updateBooking(booking.id, { status: 'cancelled' })}
+                          onClick={() => {
+                            const ok = window.confirm(
+                              'Službeno otkazivanje radi se u MyRentu.\n\n' +
+                                'Ovaj gumb otkazuje samo u Ginku (oslobađa termin lokalno).\n' +
+                                'Ne šalje otkaz u MyRent i ne pokreće povrat novca.\n\n' +
+                                'Nastaviti lokalno otkazivanje?',
+                            );
+                            if (!ok) return;
+                            void updateBooking(booking.id, { status: 'cancelled' });
+                          }}
                           disabled={actionLoading === booking.id}
                           className="flex items-center gap-1 text-xs bg-orange-50 text-orange-600 border border-orange-200 px-3 py-1.5 rounded-lg"
-                          title="Otkaži (MyRent sync odvojen od povrata novca)"
+                          title="Otkazivanje radi se u MyRentu. Ovaj gumb je samo lokalni Ginko otkaz (bez povrata)."
                         >
                           <X size={13} /> Otkaži
                         </button>
@@ -1311,11 +1329,20 @@ export default function AdminBookings() {
                                 )}
                                 {booking.status !== 'cancelled' && (
                                   <button
-                                    onClick={() =>
-                                      updateBooking(booking.id, { status: 'cancelled' })
-                                    }
+                                    onClick={() => {
+                                      const ok = window.confirm(
+                                        'Službeno otkazivanje radi se u MyRentu.\n\n' +
+                                          'Ovaj gumb otkazuje samo u Ginku.\n' +
+                                          'Ne šalje otkaz u MyRent i ne pokreće povrat novca.\n\n' +
+                                          'Nastaviti lokalno otkazivanje?',
+                                      );
+                                      if (!ok) return;
+                                      void updateBooking(booking.id, {
+                                        status: 'cancelled',
+                                      });
+                                    }}
                                     disabled={actionLoading === booking.id}
-                                    title="Otkaži rezervaciju (MyRent sync ≠ refund)"
+                                    title="Otkazivanje radi se u MyRentu. Lokalni Ginko otkaz ≠ povrat."
                                     className="p-1.5 rounded-lg text-orange-500 hover:bg-orange-50 transition-colors"
                                   >
                                     <X size={15} />
