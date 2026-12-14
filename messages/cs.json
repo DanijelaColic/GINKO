@@ -857,6 +857,7 @@
     "confirmedTitle": "Záloha je zaplacena",
     "confirmedBody": "Vaše rezervace je potvrzena. Zbytek {remaining} € se platí při příjezdu.",
     "confirmedCheckIn": "Check-in 14:00–22:00 · check-out do 10:00",
+    "stayPriceConfirmWithProperty": "Rezervace byla po potvrzení změněna. Zobrazené částky jsou sjednaná cena a skutečně zaplacená záloha. Aktuální cenu a konečnou částku k úhradě potvrďte u objektu — celková cena z MyRentu ještě není synchronizována do Ginka.",
     "balanceOnArrival": "Zbytek částky se platí při příjezdu. Potvrzení rezervace posíláme e-mailem.",
     "terms": "Rezervací přijímáte <terms>Obecné obchodní podmínky</terms>. Bezplatné storno a vrácení zálohy do 14 dnů před příjezdem.",
     "payButton": "Zaplatit zálohu {amount} € kartou",

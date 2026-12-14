@@ -56,6 +56,11 @@ export {
   shouldSendGuestConfirmationEmail,
 } from './confirmation-display-state';
 export type { GuestConfirmationViewState } from './confirmation-display-state';
+export {
+  buildConfirmationPriceBreakdown,
+  buildPersistedConfirmationPriceBreakdown,
+  hasInboundStayUpdateAudit,
+} from './confirmation-price';
 export { getBookedRanges, createBooking } from './booking.repository';
 export type { BookingFormData } from './booking-form.schema';
 export { BOOKING_FORM_DEFAULTS, validateBookingForm } from './booking-form.schema';

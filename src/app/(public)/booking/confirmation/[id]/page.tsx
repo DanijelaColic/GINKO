@@ -161,6 +161,11 @@ export default async function BookingConfirmationPage({ params, searchParams }: 
               locale={locale}
               readOnly
               reviewSummary={reviewSummary}
+              stayPriceNote={
+                data.stayModifiedAfterQuote
+                  ? t('stayPriceConfirmWithProperty')
+                  : null
+              }
             />
           </div>
 

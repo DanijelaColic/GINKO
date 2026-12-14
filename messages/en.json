@@ -857,6 +857,7 @@
     "confirmedTitle": "Deposit paid",
     "confirmedBody": "Your booking is confirmed. The remaining {remaining} € is paid on arrival.",
     "confirmedCheckIn": "Check-in 14:00–22:00 · check-out by 10:00",
+    "stayPriceConfirmWithProperty": "This booking was changed after confirmation. Amounts shown are the contracted total and the deposit actually paid. Please confirm the current price and final amount due with the property — the MyRent total is not yet synced into Ginko.",
     "balanceOnArrival": "The remaining balance is paid on arrival. We send the booking confirmation by email.",
     "terms": "By booking you accept the <terms>Terms of Business</terms>. Free cancellation and deposit refund up to 14 days before arrival.",
     "payButton": "Pay {amount} € deposit by card",

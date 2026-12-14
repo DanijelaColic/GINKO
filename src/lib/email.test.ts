@@ -37,6 +37,16 @@ vi.mock('@/modules/payments/payment.repository', () => ({
   getBookingCaptureSettlement: vi.fn(async () => settlement.value),
 }));
 
+const stayAudit = vi.hoisted(() => ({ modified: false }));
+
+vi.mock('@/modules/booking/confirmation-price', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/modules/booking/confirmation-price')>();
+  return {
+    ...actual,
+    hasInboundStayUpdateAudit: vi.fn(async () => stayAudit.modified),
+  };
+});
+
 import {
   notifyGuestBookingConfirmed,
   sendConfirmationEmail,
@@ -94,6 +104,7 @@ describe('booking confirmation emails', () => {
     process.env.BOOKING_VIEW_SECRET = 'test-secret';
     delete process.env.OWNER_EMAIL;
     bookingRow.current = confirmedBooking();
+    stayAudit.modified = false;
     settlement.value = {
       captured: true,
       capturedCents: 6000,
@@ -175,6 +186,34 @@ describe('booking confirmation emails', () => {
     expect(html).toContain('60.50 €');
     expect(html).toContain('59.50 €');
     expect(html).not.toMatch(/(^|[^.\d])50 €/);
+  });
+
+  it('resend nakon stay synca: ugovoreni total + CAPTURED depozit + napomena, bez room×nights', async () => {
+    // REZ-1FCA7893: audit outcome=updated, MyRent zadržao 42/21
+    stayAudit.modified = true;
+    bookingRow.current = confirmedBooking({
+      check_in: '2027-01-22',
+      check_out: '2027-01-24',
+      nights: 2,
+      total_price: 42,
+      deposit: 21,
+      price_per_night: 42,
+    });
+    settlement.value = {
+      captured: true,
+      capturedCents: 2100,
+      refundedCents: 0,
+      netCents: 2100,
+    };
+    await notifyGuestBookingConfirmed(BOOKING_ID);
+    const guestHtml = send.mock.calls[0][0].html as string;
+    expect(guestHtml).toContain('42 €');
+    expect(guestHtml).toContain('21 €');
+    expect(guestHtml).toContain('Ostatak na dolasku');
+    expect(guestHtml).not.toContain('84 €');
+    expect(guestHtml).toContain('Rezervacija je naknadno izmijenjena');
+    expect(guestHtml).toContain('konačni iznos za plaćanje');
+    expect(guestHtml).toContain('MyRenta još nije sinkronizirana');
   });
 
   it('pending ne šalje ni gostu ni vlasniku', async () => {

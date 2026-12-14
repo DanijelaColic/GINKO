@@ -20,6 +20,7 @@ import { createServerSupabaseClient } from '@/lib/supabase';
 import { getBookingCaptureSettlement } from '@/modules/payments/payment.repository';
 import { createBookingViewToken, getBookingConfirmationUrl } from '@/lib/bookingConfirmation';
 import { getRoomDisplayName } from '@/modules/rooms/room.repository';
+import { hasInboundStayUpdateAudit } from '@/modules/booking/confirmation-price';
 
 export type BookingEmailData = {
   guestName: string;
@@ -51,6 +52,8 @@ export type BookingEmailData = {
   depositPaid?: boolean;
   notes?: string | null;
   pricePerNight?: number | null;
+  /** Termin naknadno izmijenjen; MyRent total nije u Ginku. */
+  stayModifiedAfterQuote?: boolean;
 };
 
 const OWNER_INBOX = () =>
@@ -146,6 +149,7 @@ export function bookingRowToEmailData(
     depositPaid: booking.deposit_paid === true,
     notes: (booking.notes as string | null) ?? null,
     pricePerNight: booking.price_per_night != null ? Number(booking.price_per_night) : null,
+    // stayModifiedAfterQuote puni pozivatelj (notify / resend) iz stay audita
   };
 }
 
@@ -262,6 +266,7 @@ export async function notifyGuestBookingConfirmed(bookingId: string): Promise<vo
   });
   emailData.deposit = paid.euros;
   emailData.depositPaid = true;
+  emailData.stayModifiedAfterQuote = await hasInboundStayUpdateAudit(bookingId);
   const failures: string[] = [];
 
   try {
@@ -466,6 +471,14 @@ function paymentBlock(d: FullData, locale: Locale, _forGuest: boolean): string {
         cs: 'Záloha (čeká na platbu)',
       });
 
+  const stayNote = d.stayModifiedAfterQuote
+    ? `<p style="margin:12px 0 0;font-size:12px;color:#92400e;line-height:1.55;">${t(locale, {
+        hr: 'Rezervacija je naknadno izmijenjena. Prikazani iznosi su ugovorena cijena i stvarno uplaćeni depozit. Aktualnu cijenu i konačni iznos za plaćanje potvrdite s objektom — ukupna cijena iz MyRenta još nije sinkronizirana u Ginko.',
+        en: 'This booking was changed after confirmation. Amounts shown are the contracted total and the deposit actually paid. Please confirm the current price and final amount due with the property — the MyRent total is not yet synced into Ginko.',
+        cs: 'Rezervace byla po potvrzení změněna. Zobrazené částky jsou sjednaná cena a skutečně zaplacená záloha. Aktuální cenu a konečnou částku k úhradě potvrďte u objektu — celková cena z MyRentu ještě není synchronizována do Ginka.',
+      })}</p>`
+    : '';
+
   return `
     <div style="background:#f2ede6;border-radius:8px;padding:16px;margin:20px 0;">
       <table style="width:100%;font-size:14px;border-collapse:collapse;">
@@ -481,6 +494,7 @@ function paymentBlock(d: FullData, locale: Locale, _forGuest: boolean): string {
           { strong: true },
         )}
       </table>
+      ${stayNote}
     </div>`;
 }
 

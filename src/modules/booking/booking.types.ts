@@ -96,6 +96,11 @@ export type BookingConfirmationData = {
   deposit: number;
   depositPaid?: boolean;
   priceBreakdown: PriceBreakdown;
+  /**
+   * Termin naknadno sinkroniziran (nights ≠ ugovoreni total/price_per_night).
+   * MyRent total_price još nije sinkroniziran u Ginko.
+   */
+  stayModifiedAfterQuote?: boolean;
   createdAt: string;
   /** ISO rok privremene blokade. NULL = stari red bez automatskog oslobađanja. */
   paymentHoldUntil?: string | null;

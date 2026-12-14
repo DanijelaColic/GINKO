@@ -857,6 +857,7 @@
     "confirmedTitle": "Depozit je plaćen",
     "confirmedBody": "Vaša rezervacija je potvrđena. Ostatak od {remaining} € plaća se pri dolasku.",
     "confirmedCheckIn": "Prijava 14:00–22:00 · odjava do 10:00",
+    "stayPriceConfirmWithProperty": "Rezervacija je naknadno izmijenjena. Prikazani iznosi su ugovorena cijena i stvarno uplaćeni depozit. Aktualnu cijenu i konačni iznos za plaćanje potvrdite s objektom — ukupna cijena iz MyRenta još nije sinkronizirana u Ginko.",
     "balanceOnArrival": "Ostatak iznosa plaća se pri dolasku. Potvrdu rezervacije šaljemo na e-mail.",
     "terms": "Rezervacijom prihvaćate <terms>Opće uvjete poslovanja</terms>. Besplatno otkazivanje i povrat depozita do 14 dana prije dolaska.",
     "payButton": "Plati depozit {amount} € karticom",

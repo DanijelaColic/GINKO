@@ -4,7 +4,7 @@ import { createServerSupabaseClient } from '@/lib/supabase';
 import { verifyBookingViewToken } from '@/lib/bookingConfirmation';
 import { getRoom, getRoomBySlug } from '@/modules/rooms/room.repository';
 import { getValidLocale } from '@/i18n/messages';
-import { formatDisplayDate, parseLocalDate, calculatePrice } from '@/modules/booking/dates';
+import { formatDisplayDate, parseLocalDate } from '@/modules/booking/dates';
 import {
   RECIPIENT_IBAN,
   RECIPIENT_NAME,
@@ -13,7 +13,12 @@ import {
   SITE_NAME,
   bookingReference,
 } from '@/modules/booking/booking.config';
+import { getBookingCaptureSettlement } from '@/modules/payments/payment.repository';
 import type { BookingConfirmationData } from './booking.types';
+import {
+  buildConfirmationPriceBreakdown,
+  hasInboundStayUpdateAudit,
+} from './confirmation-price';
 
 export async function getBookingConfirmationData(
   bookingId: string,
@@ -28,7 +33,7 @@ export async function getBookingConfirmationData(
     const { data: booking, error } = await supabase
       .from('bookings')
       .select(
-        'id, room_slug, check_in, check_out, nights, guest_name, guest_first_name, guest_email, total_price, deposit, deposit_paid, status, created_at, adults, children, locale, payment_hold_until',
+        'id, room_slug, check_in, check_out, nights, guest_name, guest_first_name, guest_email, total_price, deposit, deposit_paid, price_per_night, status, created_at, adults, children, locale, payment_hold_until, needs_crib, needs_extra_bed, breakfast_guests',
       )
       .eq('id', bookingId)
       .single();
@@ -50,12 +55,43 @@ export async function getBookingConfirmationData(
 
     const checkInDate = parseLocalDate(booking.check_in);
     const checkOutDate = parseLocalDate(booking.check_out);
+
+    const recordedTotal = Number(booking.total_price);
+    let displayDeposit = Number(booking.deposit);
+
+    // Stvarno naplaćeni CAPTURED iznos ima prednost nad planiranim depositom.
+    if (booking.deposit_paid === true) {
+      try {
+        const settlement = await getBookingCaptureSettlement(booking.id);
+        if (settlement.captured && settlement.netCents > 0) {
+          displayDeposit = settlement.netCents / 100;
+        }
+      } catch {
+        // ostaje booking.deposit
+      }
+    }
+
+    const stayModifiedAfterQuote = await hasInboundStayUpdateAudit(booking.id);
+
+    const priceBreakdown = buildConfirmationPriceBreakdown({
+      checkIn: checkInDate,
+      checkOut: checkOutDate,
+      room,
+      nights: booking.nights,
+      totalPrice: recordedTotal,
+      deposit: displayDeposit,
+      stayModifiedAfterQuote,
+      extras: {
+        crib: booking.needs_crib === true,
+        extraBeds: booking.needs_extra_bed === true ? 1 : 0,
+        breakfastGuests: Number(booking.breakfast_guests ?? 0),
+      },
+    });
+
     const pricePerNight =
       booking.nights > 0
-        ? Math.round(booking.total_price / booking.nights)
-        : booking.total_price;
-
-    const priceBreakdown = calculatePrice(checkInDate, checkOutDate, room);
+        ? Math.round((recordedTotal / booking.nights) * 100) / 100
+        : recordedTotal;
 
     return {
       id: booking.id,
@@ -75,10 +111,11 @@ export async function getBookingConfirmationData(
       adults: booking.adults ?? 1,
       children: booking.children ?? 0,
       pricePerNight,
-      totalPrice: booking.total_price,
-      deposit: booking.deposit,
+      totalPrice: recordedTotal,
+      deposit: displayDeposit,
       depositPaid: booking.deposit_paid === true,
       priceBreakdown,
+      stayModifiedAfterQuote,
       createdAt: booking.created_at,
       paymentHoldUntil:
         typeof booking.payment_hold_until === 'string' ? booking.payment_hold_until : null,

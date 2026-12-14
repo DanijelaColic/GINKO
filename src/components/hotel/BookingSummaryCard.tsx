@@ -38,6 +38,8 @@ type Props = {
   locale: string;
   readOnly?: boolean;
   reviewSummary?: GoogleReviewSummary | null;
+  /** Napomena kad je termin izmijenjen, a MyRent total nije sinkroniziran. */
+  stayPriceNote?: string | null;
 };
 
 const DEPOSIT_PCT = Math.round(DEPOSIT_PERCENT * 100);
@@ -66,6 +68,7 @@ export default function BookingSummaryCard({
   locale,
   readOnly = false,
   reviewSummary,
+  stayPriceNote = null,
 }: Props) {
   const t = useTranslations('bookingWidget');
 
@@ -292,9 +295,14 @@ export default function BookingSummaryCard({
             </div>
 
             <p className="text-[11px] text-muted">{t('sidebar.allFeesIncluded')}</p>
+            {stayPriceNote ? (
+              <p className="text-[11px] text-amber-800/90 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 leading-snug">
+                {stayPriceNote}
+              </p>
+            ) : null}
           </div>
 
-          {/* Depozit / ostatak */}
+          {/* Depozit / ostatak — snimljeni / naplaćeni iznosi, ne re-kalkulacija */}
           <div className="bg-stone-light rounded-xl p-3 text-xs space-y-2">
             <div className="flex justify-between items-center">
               <span className="text-muted">{t('sidebar.deposit', { percent: DEPOSIT_PCT })}</span>
@@ -304,7 +312,11 @@ export default function BookingSummaryCard({
               <div className="flex justify-between items-center">
                 <span className="text-muted">{t('sidebar.balance', { percent: BALANCE_PCT })}</span>
                 <span className="text-text font-medium">
-                  {priceData.totalPrice - priceData.deposit} €
+                  {Math.max(
+                    0,
+                    Math.round((priceData.totalPrice - priceData.deposit) * 100) / 100,
+                  )}{' '}
+                  €
                 </span>
               </div>
             )}
