@@ -6,6 +6,10 @@ import { isAdminAuthenticatedFromRequest } from '@/lib/admin-auth';
 import { getRoomBySlug } from '@/modules/rooms/room.repository';
 import { parseLocalDate, diffDays, calculatePrice } from '@/modules/booking/dates';
 import {
+  isAdminBookingStayChanged,
+  resolveAdminBookingPricePatch,
+} from '@/modules/booking/admin-booking-price-recalc';
+import {
   sendConfirmationEmail,
   bookingRowToEmailData,
   paidConfirmationAmounts,
@@ -27,6 +31,7 @@ import {
 import { isMyRentOutboundCancelFeatureEnabled } from '@/modules/myrent/myrent.outbound-cancel-config';
 import { MYRENT_OUTBOUND_CANCEL_ADMIN_CONFIRM } from '@/modules/myrent/myrent.outbound-cancel.types';
 import { getMyRentSyncStore } from '@/modules/myrent/myrent.sync-store';
+import { getBookingCaptureSettlement } from '@/modules/payments/payment.repository';
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -154,32 +159,67 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     return NextResponse.json({ success: true });
   }
 
-  const needsRecalc = updates.check_in || updates.check_out || updates.room_slug;
+  // Učitaj existing kad PATCH šalje stay polja — usporedi stvarnu promjenu.
+  // Nepromijenjeni datumi/soba ne smiju pokrenuti calculatePrice (regresija REZ-1FCA7893).
+  const stayFieldsPresent =
+    updates.check_in != null ||
+    updates.check_out != null ||
+    updates.room_slug != null;
 
   let existing: Booking | null = null;
-  if (needsRecalc) {
+  if (stayFieldsPresent) {
     const { data } = await supabase.from('bookings').select('*').eq('id', id).single();
     existing = data;
   }
 
-  if (needsRecalc && existing) {
-    const slug = (updates.room_slug as string | undefined) ?? existing.room_slug;
-    const checkIn = parseLocalDate(
-      (updates.check_in as string | undefined) ?? existing.check_in,
-    );
-    const checkOut = parseLocalDate(
-      (updates.check_out as string | undefined) ?? existing.check_out,
-    );
-    const room = getRoomBySlug(slug);
+  if (existing && stayFieldsPresent) {
+    const stayUpdates = {
+      check_in: updates.check_in as string | undefined,
+      check_out: updates.check_out as string | undefined,
+      room_slug: updates.room_slug as string | undefined,
+    };
 
-    if (room && checkOut > checkIn) {
-      const nights = diffDays(checkOut, checkIn);
-      const priceData = calculatePrice(checkIn, checkOut, room);
-      updates.nights = nights;
-      updates.total_price = priceData.totalPrice;
-      updates.deposit = priceData.deposit;
-      updates.price_per_night = Math.round(priceData.totalPrice / nights);
+    if (isAdminBookingStayChanged(existing, stayUpdates)) {
+      const slug = stayUpdates.room_slug ?? existing.room_slug;
+      const checkIn = parseLocalDate(stayUpdates.check_in ?? existing.check_in);
+      const checkOut = parseLocalDate(stayUpdates.check_out ?? existing.check_out);
+      const room = getRoomBySlug(slug);
+
+      let recalculated = null as null | {
+        nights: number;
+        totalPrice: number;
+        deposit: number;
+        pricePerNight: number;
+      };
+      if (room && checkOut > checkIn) {
+        const nights = diffDays(checkOut, checkIn);
+        const priceData = calculatePrice(checkIn, checkOut, room);
+        recalculated = {
+          nights,
+          totalPrice: priceData.totalPrice,
+          deposit: priceData.deposit,
+          pricePerNight: Math.round(priceData.totalPrice / nights),
+        };
+      }
+
+      const settlement = await getBookingCaptureSettlement(id);
+      const pricePatch = resolveAdminBookingPricePatch({
+        existing: {
+          check_in: existing.check_in,
+          check_out: existing.check_out,
+          room_slug: existing.room_slug,
+          nights: existing.nights,
+          total_price: existing.total_price,
+          deposit: existing.deposit,
+          price_per_night: existing.price_per_night,
+        },
+        updates: stayUpdates,
+        hasCapturedPayment: settlement.captured,
+        recalculated,
+      });
+      Object.assign(updates, pricePatch);
     }
+    // stay unchanged → leave total_price / deposit / nights untouched
   }
 
   // Nije stupac u bookings. Gate-off put ne smije poslati ovo u PostgREST.

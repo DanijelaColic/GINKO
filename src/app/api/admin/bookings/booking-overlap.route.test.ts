@@ -10,6 +10,15 @@ vi.mock('@/lib/admin-auth', () => ({
   isAdminAuthenticatedFromRequest: vi.fn(async () => true),
 }));
 
+vi.mock('@/modules/payments/payment.repository', () => ({
+  getBookingCaptureSettlement: vi.fn(async () => ({
+    captured: false,
+    capturedCents: 0,
+    refundedCents: 0,
+    netCents: 0,
+  })),
+}));
+
 vi.mock('@/lib/supabase', () => ({
   createServerSupabaseClient: () => ({
     from: () => ({
@@ -26,6 +35,10 @@ vi.mock('@/lib/supabase', () => ({
               room_slug: 'ginko-1',
               check_in: '2027-04-01',
               check_out: '2027-04-04',
+              nights: 3,
+              total_price: 180,
+              deposit: 90,
+              price_per_night: 60,
               status: 'confirmed',
               deposit_paid: true,
               adults: 1,

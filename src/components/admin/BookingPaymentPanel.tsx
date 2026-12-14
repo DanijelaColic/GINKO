@@ -1,6 +1,6 @@
 'use client';
 
-// Payment status panel rendered inside EditBookingModal.
+// Payment status panel — must stay OUTSIDE the edit-booking <form>.
 
 import { useState, useEffect, useCallback } from 'react';
 import { Loader2, Copy, ExternalLink, RefreshCw, CheckCircle, XCircle, Clock, RotateCcw } from 'lucide-react';
@@ -8,6 +8,13 @@ import clsx from 'clsx';
 import { centsToEur } from '@/modules/payments/payment.types';
 import type { PaymentIntentStatus } from '@/modules/payments/payment.types';
 import type { BookingAdminFinancialSummary } from '@/modules/payments/payment.admin-financial';
+import {
+  PAYMENT_ACTION_BUTTON_TYPE,
+  formatRefundOutcomeMessage,
+  isRefundActionBlocked,
+  preventRefundAmountFormSubmit,
+  stopPaymentActionEvent,
+} from './booking-payment-panel.guards';
 
 type PaymentRecord = {
   id: string;
@@ -83,6 +90,8 @@ export default function BookingPaymentPanel({
   const [refundWarning, setRefundWarning] = useState<string | null>(null);
   const [inFlightOperationId, setInFlightOperationId] = useState<string | null>(null);
 
+  const refundBlocked = isRefundActionBlocked(refunding, inFlightOperationId);
+
   const fetchPayment = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -110,7 +119,10 @@ export default function BookingPaymentPanel({
     fetchPayment();
   }, [fetchPayment]);
 
-  const handleGenerateLink = async () => {
+  const handleGenerateLink = async (
+    e?: React.MouseEvent<HTMLButtonElement>,
+  ) => {
+    if (e) stopPaymentActionEvent(e);
     setGeneratingLink(true);
     setError(null);
     const res = await fetch('/api/admin/payments/link', {
@@ -134,8 +146,9 @@ export default function BookingPaymentPanel({
     setTimeout(() => setCopyFeedback(false), 2000);
   };
 
-  const handleRefund = async () => {
-    if (!record || refunding || inFlightOperationId) return;
+  const handleRefund = async (e?: React.MouseEvent<HTMLButtonElement>) => {
+    if (e) stopPaymentActionEvent(e);
+    if (!record || refundBlocked) return;
     setRefunding(true);
     setRefundResult(null);
     setRefundWarning(null);
@@ -150,6 +163,7 @@ export default function BookingPaymentPanel({
 
     const amtCents = refundAmount ? Math.round(parseFloat(refundAmount) * 100) : undefined;
     try {
+      // Isključivo refund API — nikad PATCH /api/admin/bookings/:id
       const res = await fetch('/api/admin/payments/refund', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -170,33 +184,32 @@ export default function BookingPaymentPanel({
         operationId?: string;
         retryAllowed?: boolean;
       };
-      if (res.ok && data.ok) {
-        const amtStr = data.amountCents ? ` (${(data.amountCents / 100).toFixed(2)} EUR)` : '';
-        setRefundResult(`Povrat uspješan${amtStr} · ID: ${data.providerRefundId ?? ''}`);
+      const outcome = formatRefundOutcomeMessage({
+        ok: Boolean(res.ok && data.ok),
+        code: data.code,
+        error: data.error,
+        note: data.note,
+        amountCents: data.amountCents,
+        providerRefundId: data.providerRefundId,
+      });
+
+      if (outcome.phase === 'success') {
+        setRefundResult(outcome.message);
         setRefundAmount('');
         setShowRefund(false);
         setInFlightOperationId(null);
         await fetchPayment();
-      } else if (
-        data.code === 'uncertain_outcome' ||
-        data.code === 'local_persist_failed' ||
-        data.code === 'parallel_in_flight' ||
-        data.code === 'already_claimed'
-      ) {
+      } else if (outcome.phase === 'uncertain') {
         // Ne brišemo inFlightOperationId — blokira ponovljeni klik / auto-retry.
-        setRefundWarning(
-          data.error ??
-            data.note ??
-            'Ishod povrata je nejasan ili je već u tijeku. Ne ponavljajte klik — provjerite Saferpay Backoffice / reconcile.',
-        );
+        setRefundWarning(outcome.message);
         setShowRefund(false);
       } else {
-        setError(data.error ?? data.note ?? 'Greška pri povratu');
+        setError(outcome.message);
         setInFlightOperationId(null);
       }
     } catch {
       setRefundWarning(
-        'Mrežna greška tijekom povrata. Ne ponavljajte klik dok ne provjerite Saferpay Backoffice.',
+        'Mrežna greška tijekom povrata. Ishod je neizvjestan — ne ponavljajte klik dok ne provjerite Saferpay Backoffice.',
       );
       setShowRefund(false);
     }
@@ -212,7 +225,11 @@ export default function BookingPaymentPanel({
           Saferpay plaćanje
         </h3>
         <button
-          onClick={fetchPayment}
+          type={PAYMENT_ACTION_BUTTON_TYPE}
+          onClick={(e) => {
+            stopPaymentActionEvent(e);
+            void fetchPayment();
+          }}
           disabled={loading}
           className="p-1 text-gray-400 hover:text-gray-600 rounded transition-colors"
           title="Osvježi"
@@ -355,12 +372,15 @@ export default function BookingPaymentPanel({
       )}
 
       {error && (
-        <p className="text-xs text-red-600 mt-2">{error}</p>
+        <p className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2 mt-2">
+          ✗ Povrat neuspješan: {error}
+        </p>
       )}
 
       {/* Actions */}
       <div className="flex flex-wrap gap-2 mt-3">
         <button
+          type={PAYMENT_ACTION_BUTTON_TYPE}
           onClick={handleGenerateLink}
           disabled={generatingLink}
           className="flex items-center gap-1.5 text-xs border border-gray-200 text-gray-700 px-3 py-1.5 rounded-full hover:border-primary hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
@@ -374,7 +394,11 @@ export default function BookingPaymentPanel({
         {activeUrl && (
           <>
             <button
-              onClick={() => copyUrl(activeUrl)}
+              type={PAYMENT_ACTION_BUTTON_TYPE}
+              onClick={(e) => {
+                stopPaymentActionEvent(e);
+                copyUrl(activeUrl);
+              }}
               className="flex items-center gap-1.5 text-xs border border-gray-200 text-gray-700 px-3 py-1.5 rounded-full hover:border-primary hover:text-primary transition-colors"
             >
               <Copy size={11} />
@@ -395,8 +419,15 @@ export default function BookingPaymentPanel({
         {record?.status === 'succeeded' &&
           (financial == null || financial.refundAvailableCents > 0) && (
           <button
-            onClick={() => setShowRefund((v) => !v)}
-            className="flex items-center gap-1.5 text-xs border border-red-200 text-red-600 px-3 py-1.5 rounded-full hover:bg-red-50 transition-colors"
+            type={PAYMENT_ACTION_BUTTON_TYPE}
+            onClick={(e) => {
+              stopPaymentActionEvent(e);
+              if (refundBlocked) return;
+              setShowRefund((v) => !v);
+              setError(null);
+            }}
+            disabled={refundBlocked}
+            className="flex items-center gap-1.5 text-xs border border-red-200 text-red-600 px-3 py-1.5 rounded-full hover:bg-red-50 transition-colors disabled:opacity-50"
           >
             <RotateCcw size={11} />
             Povrat
@@ -406,7 +437,7 @@ export default function BookingPaymentPanel({
 
       {/* Refund success note */}
       {refundResult && (
-        <p className="text-xs text-green-700 bg-green-50 rounded-lg px-3 py-2 mt-2">
+        <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2 mt-2">
           ✓ {refundResult}
         </p>
       )}
@@ -414,12 +445,12 @@ export default function BookingPaymentPanel({
       {/* Uncertain / parallel — bez retry CTA */}
       {refundWarning && (
         <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">
-          ⚠ {refundWarning}
+          ⚠ Neizvjestan ishod: {refundWarning}
           {inFlightOperationId ? ` · op: ${inFlightOperationId.slice(0, 8)}…` : ''}
         </p>
       )}
 
-      {/* Inline refund form */}
+      {/* Inline refund controls — NOT a nested <form> */}
       {showRefund && record?.status === 'succeeded' && (
         <div className="mt-3 p-3 bg-red-50 border border-red-100 rounded-xl space-y-2">
           <p className="text-xs font-semibold text-red-700">Povrat plaćanja</p>
@@ -433,20 +464,28 @@ export default function BookingPaymentPanel({
               ).toFixed(2)}
               value={refundAmount}
               onChange={(e) => setRefundAmount(e.target.value)}
+              onKeyDown={preventRefundAmountFormSubmit}
               placeholder={`Max ${((financial?.refundAvailableCents ?? record.amount) / 100).toFixed(2)} € (prazno = puni raspoloživi)`}
               className="flex-1 border border-red-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-red-400 bg-white"
-              disabled={refunding || Boolean(inFlightOperationId)}
+              disabled={refundBlocked}
             />
             <button
+              type={PAYMENT_ACTION_BUTTON_TYPE}
               onClick={handleRefund}
-              disabled={refunding || Boolean(inFlightOperationId)}
+              disabled={refundBlocked}
               className="flex items-center gap-1 text-xs bg-red-600 text-white px-3 py-1.5 rounded-full hover:opacity-90 transition-opacity disabled:opacity-50"
             >
               {refunding ? <Loader2 size={10} className="animate-spin" /> : <RotateCcw size={10} />}
               Potvrdi
             </button>
             <button
-              onClick={() => { setShowRefund(false); setRefundAmount(''); }}
+              type={PAYMENT_ACTION_BUTTON_TYPE}
+              onClick={(e) => {
+                stopPaymentActionEvent(e);
+                if (refunding) return;
+                setShowRefund(false);
+                setRefundAmount('');
+              }}
               disabled={refunding}
               className="text-xs text-gray-400 hover:text-gray-700 px-2 disabled:opacity-50"
             >
@@ -456,6 +495,7 @@ export default function BookingPaymentPanel({
           <p className="text-xs text-red-500">
             Ova akcija je ireverzibilna. Prazno polje = puni raspoloživi povrat
             (umanjen za pending/uncertain). Pri nejasnom ishodu ne ponavljajte klik.
+            Povrat ne mijenja ugovorenu cijenu, depozit, datume ni status rezervacije.
           </p>
         </div>
       )}
