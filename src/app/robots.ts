@@ -1,16 +1,29 @@
 import type { MetadataRoute } from 'next';
-import { headers } from 'next/headers';
-import { shouldNoindexForRequest } from '@/modules/seo/indexing';
+import { isVercelDeploymentHostname } from '@/modules/seo/deployment-host';
+import { isSeoNoindexEnvironment } from '@/modules/seo/indexing';
 
 const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.ginko-sobe.com';
 
-export default async function robots(): Promise<MetadataRoute.Robots> {
-  const h = await headers();
-  const host = h.get('x-forwarded-host') ?? h.get('host');
+function configuredSiteHostname(): string | null {
+  try {
+    return new URL(SITE_URL).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
 
-  // SEO_NOINDEX, preview/dev, ili *.vercel.app → Disallow: /
-  if (shouldNoindexForRequest(host)) {
+/**
+ * Host-aware noindex for *.vercel.app is enforced at the edge via
+ * X-Robots-Tag in proxy.ts (works even when this file is static).
+ * robots.ts must stay sync — `headers()` here caused production 404.
+ */
+export default function robots(): MetadataRoute.Robots {
+  const configuredHost = configuredSiteHostname();
+  const block =
+    isSeoNoindexEnvironment() || isVercelDeploymentHostname(configuredHost);
+
+  if (block) {
     return {
       rules: [
         {
