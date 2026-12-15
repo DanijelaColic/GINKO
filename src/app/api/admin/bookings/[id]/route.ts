@@ -14,7 +14,7 @@ import {
   bookingRowToEmailData,
   paidConfirmationAmounts,
 } from '@/lib/email';
-import { createBookingViewToken, getBookingConfirmationUrlFromRequest } from '@/lib/bookingConfirmation';
+import { createBookingViewToken, getBookingConfirmationUrl } from '@/lib/bookingConfirmation';
 import { checkBookingHardDeleteAllowed } from '@/modules/booking/booking-delete-policy';
 import {
   bookingOverlapConflictResponse,
@@ -137,11 +137,12 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       }
 
       const token = createBookingViewToken(booking.id, booking.guest_email);
-      const origin = request.headers.get('origin') ?? request.headers.get('referer');
-      const confirmationUrl = getBookingConfirmationUrlFromRequest(
+      // Pouzdani SITE_URL — ne request Origin (www vs tau vs apex).
+      const confirmationUrl = getBookingConfirmationUrl(
         booking.id,
         token,
-        origin,
+        undefined,
+        typeof booking.locale === 'string' ? booking.locale : 'hr',
       );
       const emailData = bookingRowToEmailData(booking as Record<string, unknown>, {
         confirmationUrl,

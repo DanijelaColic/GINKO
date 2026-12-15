@@ -5,7 +5,8 @@ import { LANDING_PAGE_PATHS } from '@/modules/seo/landing-pages/landing-enriched
 import { rooms } from '@/modules/rooms/rooms.config';
 import { TERMS_PATH } from '@/modules/booking/booking.config';
 
-const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://ginko-sobe.com';
+const BASE_URL =
+  process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.ginko-sobe.com';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticRoutes = [

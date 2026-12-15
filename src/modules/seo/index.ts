@@ -18,4 +18,11 @@ export {
   getIndexingRobots,
   isSeoNoindexEnvironment,
   resolvePageRobots,
+  shouldNoindexForRequest,
 } from './indexing';
+export {
+  CANONICAL_SITE_ORIGIN,
+  isVercelDeploymentHostname,
+  shouldForceNoindexForHost,
+  X_ROBOTS_NOINDEX,
+} from './deployment-host';

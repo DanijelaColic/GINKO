@@ -6,6 +6,8 @@ import {
   isVercelPreviewEnv,
   previewWriteBlockedResponse,
 } from '@/lib/vercel-env';
+import { checkContactAllowed } from '@/lib/contact-rate-limit';
+import { getClientIp } from '@/lib/login-rate-limit';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_QUESTION_LENGTH = 300;
@@ -13,6 +15,18 @@ const MAX_QUESTION_LENGTH = 300;
 export async function POST(request: NextRequest) {
   // Preview ne šalje mail preko produkcijskog Resenda.
   if (isVercelPreviewEnv()) return previewWriteBlockedResponse();
+
+  const ip = getClientIp(request);
+  const gate = checkContactAllowed(ip);
+  if (!gate.allowed) {
+    return NextResponse.json(
+      { error: 'Previše upita. Pokušajte kasnije.' },
+      {
+        status: 429,
+        headers: { 'Retry-After': String(gate.retryAfterSec) },
+      },
+    );
+  }
 
   let body: unknown;
 

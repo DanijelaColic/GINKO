@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { shouldForceNoindexForHost } from './deployment-host';
 
 type EnvLike = Record<string, string | undefined>;
 
@@ -6,8 +7,9 @@ type EnvLike = Record<string, string | undefined>;
  * Kad je true, site ne smije ići u Google indeks.
  * - SEO_NOINDEX=1 → eksplicitno (Vercel Production do DNS flipa)
  * - VERCEL_ENV=preview|development → automatski
+ * - request host *.vercel.app → uvijek (čak i bez SEO_NOINDEX)
  *
- * VERCEL_ENV=production bez SEO_NOINDEX → indexable (cutover).
+ * VERCEL_ENV=production bez SEO_NOINDEX na www → indexable (cutover).
  */
 export function isSeoNoindexEnvironment(env: EnvLike = process.env): boolean {
   const noindexFlag = (env.SEO_NOINDEX ?? '').trim();
@@ -17,9 +19,20 @@ export function isSeoNoindexEnvironment(env: EnvLike = process.env): boolean {
   return vercelEnv === 'preview' || vercelEnv === 'development';
 }
 
+export function shouldNoindexForRequest(
+  host: string | null | undefined,
+  env: EnvLike = process.env,
+): boolean {
+  if (shouldForceNoindexForHost(host)) return true;
+  return isSeoNoindexEnvironment(env);
+}
+
 /** robots meta za layout / stranice koje žele “javni” index kad nije noindex env. */
-export function getIndexingRobots(env: EnvLike = process.env): Metadata['robots'] {
-  if (isSeoNoindexEnvironment(env)) {
+export function getIndexingRobots(
+  env: EnvLike = process.env,
+  host?: string | null,
+): Metadata['robots'] {
+  if (shouldNoindexForRequest(host, env)) {
     return { index: false, follow: false };
   }
 
@@ -37,14 +50,15 @@ export function getIndexingRobots(env: EnvLike = process.env): Metadata['robots'
 }
 
 /**
- * Stranica traži index:true, ali SEO_NOINDEX / preview mora pobijediti.
+ * Stranica traži index:true, ali SEO_NOINDEX / preview / vercel host mora pobijediti.
  * Confirmation i slično šalju forceNoindex.
  */
 export function resolvePageRobots(
   requested: Metadata['robots'] | undefined,
   env: EnvLike = process.env,
+  host?: string | null,
 ): Metadata['robots'] | undefined {
-  if (isSeoNoindexEnvironment(env)) {
+  if (shouldNoindexForRequest(host, env)) {
     return { index: false, follow: false };
   }
   return requested;

@@ -3,8 +3,25 @@ import createMiddleware from 'next-intl/middleware';
 import { routing } from '@/i18n/routing';
 import { ADMIN_COOKIE_NAME } from '@/modules/booking/booking.config';
 import { verifyAdminSessionToken } from '@/lib/admin-session';
+import { X_ROBOTS_NOINDEX } from '@/modules/seo/deployment-host';
+import { shouldNoindexForRequest } from '@/modules/seo/indexing';
 
 const handleI18nRouting = createMiddleware(routing);
+
+function withRobotsHeader(
+  request: NextRequest,
+  response: NextResponse,
+): NextResponse {
+  const host =
+    request.headers.get('x-forwarded-host') ??
+    request.headers.get('host') ??
+    request.nextUrl.hostname;
+  // Edge X-Robots-Tag: pouzdano i kad je HTML statički cacheiran (tau vs www).
+  if (shouldNoindexForRequest(host)) {
+    response.headers.set('X-Robots-Tag', X_ROBOTS_NOINDEX);
+  }
+  return response;
+}
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -17,7 +34,7 @@ export async function proxy(request: NextRequest) {
     if (!ok) {
       const loginUrl = new URL('/admin/login', request.url);
       loginUrl.searchParams.set('redirect', pathname);
-      return NextResponse.redirect(loginUrl);
+      return withRobotsHeader(request, NextResponse.redirect(loginUrl));
     }
   }
 
@@ -25,12 +42,15 @@ export async function proxy(request: NextRequest) {
     const cookie = request.cookies.get(ADMIN_COOKIE_NAME);
     const ok = await verifyAdminSessionToken(cookie?.value);
     if (ok) {
-      return NextResponse.redirect(new URL('/admin', request.url));
+      return withRobotsHeader(
+        request,
+        NextResponse.redirect(new URL('/admin', request.url)),
+      );
     }
   }
 
   if (pathname.startsWith('/admin')) {
-    return NextResponse.next();
+    return withRobotsHeader(request, NextResponse.next());
   }
 
   // Skip Next.js metadata routes from i18n processing
@@ -43,10 +63,11 @@ export async function proxy(request: NextRequest) {
     pathname === '/manifest';
 
   if (isMetadataRoute) {
-    return NextResponse.next();
+    return withRobotsHeader(request, NextResponse.next());
   }
 
-  return handleI18nRouting(request);
+  const i18nResponse = await handleI18nRouting(request);
+  return withRobotsHeader(request, i18nResponse);
 }
 
 export const config = {

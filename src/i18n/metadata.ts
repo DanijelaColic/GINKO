@@ -16,7 +16,8 @@ import { getGoogleReviews } from '@/modules/reviews/google-reviews.service';
 import { getIndexingRobots, resolvePageRobots } from '@/modules/seo/indexing';
 import { routing } from './routing';
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://ginko-sobe.com';
+const SITE_URL =
+  process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.ginko-sobe.com';
 const HERO_OG_IMAGE_PATH = '/images/hero/exterior-01.webp';
 
 const OPEN_GRAPH_LOCALES: Record<string, string> = {

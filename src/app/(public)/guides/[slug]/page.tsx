@@ -64,7 +64,8 @@ export default async function GuideArticlePage({ params }: Props) {
     { name: guide.title, pathname: `/guides/${guide.slug}` },
   ]);
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://ginko-sobe.com';
+  const siteUrl =
+    process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.ginko-sobe.com';
   const basePath = locale === 'hr' ? '' : `/${locale}`;
   const coverSrc = guide.coverImage.src.startsWith('http')
     ? guide.coverImage.src

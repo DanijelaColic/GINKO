@@ -40,6 +40,6 @@ export function getSiteUrl(): string {
     normalizeSiteUrl(process.env.SITE_URL) ??
     normalizeSiteUrl(process.env.NEXT_PUBLIC_SITE_URL) ??
     normalizeSiteUrl(process.env.VERCEL_PROJECT_PRODUCTION_URL) ??
-    'https://ginko-sobe.com'
+    'https://www.ginko-sobe.com'
   );
 }

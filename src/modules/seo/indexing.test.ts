@@ -3,6 +3,7 @@ import {
   getIndexingRobots,
   isSeoNoindexEnvironment,
   resolvePageRobots,
+  shouldNoindexForRequest,
 } from './indexing';
 
 describe('isSeoNoindexEnvironment', () => {
@@ -55,5 +56,16 @@ describe('getIndexingRobots / resolvePageRobots', () => {
   it('bez noindex propušta traženi robots', () => {
     const requested = { index: true as const };
     expect(resolvePageRobots(requested, { VERCEL_ENV: 'production' })).toEqual(requested);
+  });
+
+  it('tau host noindex čak i kad SEO_NOINDEX nije postavljen', () => {
+    expect(
+      shouldNoindexForRequest('ginko-tau.vercel.app', {
+        VERCEL_ENV: 'production',
+      }),
+    ).toBe(true);
+    expect(
+      getIndexingRobots({ VERCEL_ENV: 'production' }, 'ginko-tau.vercel.app'),
+    ).toEqual({ index: false, follow: false });
   });
 });

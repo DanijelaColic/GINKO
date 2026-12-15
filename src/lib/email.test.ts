@@ -134,11 +134,20 @@ describe('booking confirmation emails', () => {
     );
   });
 
-  it('verificirani From šalje na stvarnu adresu gosta', async () => {
-    process.env.RESEND_FROM = 'Ginko Boutique Rooms & Wellness <info@ginko-sobe.com>';
+  it('verificirani From šalje na stvarnu adresu gosta + Reply-To info@', async () => {
+    process.env.RESEND_FROM =
+      'Ginko Boutique Rooms & Wellness <rezervacije@ginko-sobe.com>';
+    process.env.OWNER_EMAIL = 'info@ginko-sobe.com';
     await sendConfirmationEmail(emailData());
     expect(send.mock.calls[0][0].to).toBe('gost@example.com');
-    expect(send.mock.calls[0][0].from).toContain('info@ginko-sobe.com');
+    expect(send.mock.calls[0][0].from).toContain('rezervacije@ginko-sobe.com');
+    expect(send.mock.calls[0][0].replyTo).toBe('info@ginko-sobe.com');
+  });
+
+  it('prazan RESEND_FROM → jasna konfiguracijska greška, bez slanja', async () => {
+    process.env.RESEND_FROM = '   ';
+    await expect(sendConfirmationEmail(emailData())).rejects.toThrow(/RESEND_FROM/i);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('slična adresa ne ostavlja sandbox preusmjeravanje', async () => {
@@ -237,6 +246,19 @@ describe('booking confirmation emails', () => {
     expect(owner?.[0].html).toContain('REZ-11111111');
     expect(owner?.[0].html).toContain('Uplaćeni depozit');
     expect(owner?.[0].html).toContain('gost@example.com');
+  });
+
+  it('produkcijski From: gost→svoja adresa, vlasnik→info@, bez Gmail overridea', async () => {
+    process.env.RESEND_FROM =
+      'Ginko Boutique Rooms & Wellness <rezervacije@ginko-sobe.com>';
+    process.env.OWNER_EMAIL = 'info@ginko-sobe.com';
+    await notifyGuestBookingConfirmed(BOOKING_ID);
+    expect(send).toHaveBeenCalledTimes(2);
+    const tos = send.mock.calls.map((c) => c[0].to as string).sort();
+    expect(tos).toEqual(['gost@example.com', 'info@ginko-sobe.com'].sort());
+    expect(tos.join(' ')).not.toMatch(/gmail\.com/i);
+    const guest = send.mock.calls.find((c) => c[0].to === 'gost@example.com');
+    expect(guest?.[0].replyTo).toBe('info@ginko-sobe.com');
   });
 
   it('odbijeni mail gostu ne preskače obavijest vlasniku i baca grešku', async () => {

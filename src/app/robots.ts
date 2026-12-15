@@ -1,11 +1,16 @@
 import type { MetadataRoute } from 'next';
-import { isSeoNoindexEnvironment } from '@/modules/seo/indexing';
+import { headers } from 'next/headers';
+import { shouldNoindexForRequest } from '@/modules/seo/indexing';
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://ginko-sobe.com';
+const SITE_URL =
+  process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.ginko-sobe.com';
 
-export default function robots(): MetadataRoute.Robots {
-  // Production + SEO_NOINDEX=1 (ili preview/dev): blokiraj crawl cijelog hosta.
-  if (isSeoNoindexEnvironment()) {
+export default async function robots(): Promise<MetadataRoute.Robots> {
+  const h = await headers();
+  const host = h.get('x-forwarded-host') ?? h.get('host');
+
+  // SEO_NOINDEX, preview/dev, ili *.vercel.app → Disallow: /
+  if (shouldNoindexForRequest(host)) {
     return {
       rules: [
         {

@@ -3,7 +3,6 @@
 import { Resend } from 'resend';
 import { formatDisplayDate, parseLocalDate } from '@/modules/booking/dates';
 import {
-  OWNER_EMAIL,
   SITE_NAME,
   CONTACT_EMAIL,
   CONTACT_PHONE_TEL,
@@ -21,6 +20,13 @@ import { getBookingCaptureSettlement } from '@/modules/payments/payment.reposito
 import { createBookingViewToken, getBookingConfirmationUrl } from '@/lib/bookingConfirmation';
 import { getRoomDisplayName } from '@/modules/rooms/room.repository';
 import { hasInboundStayUpdateAudit } from '@/modules/booking/confirmation-price';
+import {
+  BOOKING_EMAIL_REPLY_TO,
+  EmailConfigError,
+  envelopeRecipient,
+  resolveOwnerInbox,
+  resolveResendFrom,
+} from '@/lib/email-delivery';
 
 export type BookingEmailData = {
   guestName: string;
@@ -56,8 +62,7 @@ export type BookingEmailData = {
   stayModifiedAfterQuote?: boolean;
 };
 
-const OWNER_INBOX = () =>
-  process.env.OWNER_EMAIL?.trim() || OWNER_EMAIL || 'ginkosobe3@gmail.com';
+const OWNER_INBOX = () => resolveOwnerInbox();
 
 function getResend(): Resend | null {
   const apiKey = process.env.RESEND_API_KEY?.trim();
@@ -68,23 +73,9 @@ function getResend(): Resend | null {
   return new Resend(apiKey);
 }
 
-const FROM = () => process.env.RESEND_FROM?.trim() ?? 'onboarding@resend.dev';
-
-const SANDBOX_FROM = 'onboarding@resend.dev';
-const SANDBOX_TO = 'ginkosobe3@gmail.com';
-
-function fromAddress(): string {
-  const raw = FROM();
-  const match = raw.match(/<([^>]+)>/);
-  const address = (match?.[1] ?? raw).trim().toLowerCase();
-  return address;
-}
-
-// onboarding@resend.dev smije samo na adresu Resend računa.
-// Verificirani From (kasnije info@) ide na stvarnog primatelja.
-function envelopeTo(intended: string): string {
-  if (fromAddress() === SANDBOX_FROM) return SANDBOX_TO;
-  return intended;
+/** Validated From — throws EmailConfigError if RESEND_FROM missing/empty. */
+function FROM(): string {
+  return resolveResendFrom().from;
 }
 
 type FullData = BookingEmailData & {
@@ -171,9 +162,20 @@ export async function sendOwnerNewBookingNotification(data: BookingEmailData): P
   const d = buildFullData(data);
   const ref = d.reference ? ` ${d.reference}` : '';
 
+  let from: string;
+  try {
+    from = FROM();
+  } catch (err) {
+    if (err instanceof EmailConfigError) {
+      console.error('[email] config:', err.message);
+      throw err;
+    }
+    throw err;
+  }
+
   const result = await resend.emails.send({
-    from: FROM(),
-    to: envelopeTo(OWNER_INBOX()),
+    from,
+    to: envelopeRecipient(OWNER_INBOX()),
     subject: `Rezervacija potvrđena${ref} – ${d.guestName} | ${d.roomName}`,
     html: ownerNewBookingHtml(d),
   });
@@ -212,9 +214,20 @@ export async function sendGuestQuestionNotification(
         ? `Dotaz hosta – ${SITE_NAME}`
         : `Pitanje gosta – ${SITE_NAME}`;
 
+  let from: string;
+  try {
+    from = FROM();
+  } catch (err) {
+    if (err instanceof EmailConfigError) {
+      console.error('[email] config:', err.message);
+      throw err;
+    }
+    throw err;
+  }
+
   const result = await resend.emails.send({
-    from: FROM(),
-    to: OWNER_INBOX(),
+    from,
+    to: envelopeRecipient(OWNER_INBOX()),
     replyTo: data.guestEmail,
     subject,
     html: guestQuestionHtml(data),
@@ -322,9 +335,21 @@ export async function sendConfirmationEmail(data: BookingEmailData): Promise<voi
   const locale = data.locale ?? 'hr';
   const refBit = d.reference ? ` ${d.reference}` : '';
 
+  let from: string;
+  try {
+    from = FROM();
+  } catch (err) {
+    if (err instanceof EmailConfigError) {
+      console.error('[email] config:', err.message);
+      throw err;
+    }
+    throw err;
+  }
+
   const result = await resend.emails.send({
-    from: FROM(),
-    to: envelopeTo(data.guestEmail),
+    from,
+    to: envelopeRecipient(data.guestEmail),
+    replyTo: BOOKING_EMAIL_REPLY_TO,
     subject:
       locale === 'en'
         ? `Booking confirmed${refBit} – ${d.roomName} | ${SITE_NAME}`

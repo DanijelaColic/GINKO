@@ -15,9 +15,12 @@ export function bookingReference(bookingId: string): string {
 }
 
 // ── Kontakt ───────────────────────────────────────────────────────
-// Javni kontakt na stranici — uvijek info@ginko-sobe.com (ne iz env-a)
-export const CONTACT_EMAIL = 'info@ginko-sobe.com';
-export const OWNER_EMAIL = process.env.OWNER_EMAIL ?? 'ginkosobe3@gmail.com';
+// Javni kontakt / vlasnički inbox — info@ginko-sobe.com
+// (OWNER_EMAIL env override za privremene testove; produkcija: info@)
+export const CONTACT_EMAIL =
+  process.env.CONTACT_EMAIL?.trim() || 'info@ginko-sobe.com';
+export const OWNER_EMAIL =
+  process.env.OWNER_EMAIL?.trim() || 'info@ginko-sobe.com';
 export const OWNER_PHONE = process.env.OWNER_PHONE ?? '';
 
 const DEFAULT_CONTACT_PHONE_TEL = '+385959000799';

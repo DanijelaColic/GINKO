@@ -16,7 +16,13 @@ import { verifyTurnstileToken } from '@/lib/verify-turnstile';
 
 export async function DELETE() {
   const response = NextResponse.json({ success: true });
-  response.cookies.set(ADMIN_COOKIE_NAME, '', { maxAge: 0, path: '/' });
+  response.cookies.set(ADMIN_COOKIE_NAME, '', {
+    maxAge: 0,
+    path: '/',
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+  });
   return response;
 }
 
