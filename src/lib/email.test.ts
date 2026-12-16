@@ -50,6 +50,7 @@ vi.mock('@/modules/booking/confirmation-price', async (importOriginal) => {
 import {
   notifyGuestBookingConfirmed,
   sendConfirmationEmail,
+  sendGuestQuestionNotification,
   sendOwnerNewBookingNotification,
   type BookingEmailData,
 } from './email';
@@ -290,5 +291,46 @@ describe('booking confirmation emails', () => {
       'Bezplatné storno a vrácení zálohy je možné do 14 dnů před příjezdem. Storno v posledních 14 dnech před příjezdem je bez náhrady zálohy, pokud zákon nestanoví jinak. Žádosti o storno posílejte e-mailem s číslem rezervace.',
     );
     expect(send.mock.calls[0][0].subject).toContain('Rezervace byla potvrzena');
+  });
+});
+
+describe('sendGuestQuestionNotification (isti Resend stack kao potvrde)', () => {
+  beforeEach(() => {
+    send.mockReset();
+    send.mockResolvedValue({ data: { id: 'email_q1' }, error: null });
+    process.env.RESEND_API_KEY = 're_test';
+    process.env.RESEND_FROM =
+      'Ginko Boutique Rooms & Wellness <rezervacije@ginko-sobe.com>';
+    process.env.OWNER_EMAIL = 'info@ginko-sobe.com';
+  });
+
+  it('šalje vlasniku s Reply-To = email gosta i From s & u display name', async () => {
+    await sendGuestQuestionNotification({
+      guestEmail: 'gost@example.com',
+      question: 'Imate li parking?',
+      locale: 'hr',
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    const payload = send.mock.calls[0][0];
+    expect(payload.from).toBe(
+      'Ginko Boutique Rooms & Wellness <rezervacije@ginko-sobe.com>',
+    );
+    expect(payload.to).toBe('info@ginko-sobe.com');
+    expect(payload.replyTo).toBe('gost@example.com');
+    expect(payload.subject).toMatch(/Pitanje gosta/);
+    expect(payload.html).toContain('Imate li parking?');
+    expect(payload.html).toContain('gost@example.com');
+  });
+
+  it('sandbox From preusmjerava pitanje na SANDBOX_TO (ne na OWNER_EMAIL)', async () => {
+    process.env.RESEND_FROM = 'onboarding@resend.dev';
+    await sendGuestQuestionNotification({
+      guestEmail: 'gost@example.com',
+      question: 'Imate li parking?',
+      locale: 'en',
+    });
+    expect(send.mock.calls[0][0].to).toBe('ginkosobe3@gmail.com');
+    expect(send.mock.calls[0][0].from).toBe('onboarding@resend.dev');
+    expect(send.mock.calls[0][0].subject).toMatch(/Guest question/);
   });
 });
