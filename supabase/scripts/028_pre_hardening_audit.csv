@@ -1,0 +1,46 @@
+section,object_name,detail,anon_select,anon_insert,anon_update,anon_delete,authenticated_select,authenticated_insert,authenticated_update,authenticated_delete,service_role_select
+1_role,anon,"bypassrls=false, super=false",null,null,null,null,null,null,null,null,null
+1_role,authenticated,"bypassrls=false, super=false",null,null,null,null,null,null,null,null,null
+1_role,postgres,"bypassrls=true, super=false",null,null,null,null,null,null,null,null,null
+1_role,service_role,"bypassrls=true, super=false",null,null,null,null,null,null,null,null,null
+2_grant,public.blocked_dates,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.bookings,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.external_calendar_events,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.gallery_items,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.myrent_booking_sync,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.payment_admin_alerts,"rls=true, forced=false",false,false,false,false,false,false,false,false,true
+2_grant,public.payment_intents,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.payment_transactions,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.room_channel_mappings,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.room_media,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.room_media_backup_20261020,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.room_translations,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.rooms,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.saferpay_refund_operations,"rls=true, forced=false",false,false,false,false,false,false,false,false,true
+2_grant,public.seasonal_rates,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.site_settings,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+2_grant,public.webhook_events,"rls=true, forced=false",true,true,true,true,true,true,true,true,true
+3_policy,public.blocked_dates :: Service role full access blocked_dates,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.bookings :: Service role full access bookings,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.external_calendar_events :: Public read external_calendar_events,SELECT roles=public using=true check=(none),null,null,null,null,null,null,null,null,null
+3_policy,public.external_calendar_events :: Service role full access external_calendar_events,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.gallery_items :: Public read gallery_items,SELECT roles=public using=true check=(none),null,null,null,null,null,null,null,null,null
+3_policy,public.gallery_items :: Service role full access gallery_items,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.payment_admin_alerts :: Service role full access payment_admin_alerts,ALL roles=service_role using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.payment_intents :: Service role full access payment_intents,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.payment_transactions :: Service role full access payment_transactions,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.room_channel_mappings :: Service role full access room_channel_mappings,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.room_media :: Public read room_media,SELECT roles=public using=true check=(none),null,null,null,null,null,null,null,null,null
+3_policy,public.room_media :: Service role full access room_media,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.room_translations :: Public read room_translations,SELECT roles=public using=true check=(none),null,null,null,null,null,null,null,null,null
+3_policy,public.room_translations :: Service role full access room_translations,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.rooms :: Public read rooms,SELECT roles=public using=(active = true) check=(none),null,null,null,null,null,null,null,null,null
+3_policy,public.rooms :: Service role full access rooms,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.seasonal_rates :: Service role full access seasonal_rates,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.site_settings :: Service role full access site_settings,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,public.webhook_events :: Service role full access webhook_events,ALL roles=public using=true check=true,null,null,null,null,null,null,null,null,null
+3_policy,storage.objects :: Public can read gallery media,SELECT roles=public using=(bucket_id = 'gallery-media'::text) check=(none),null,null,null,null,null,null,null,null,null
+3_policy,storage.objects :: Service role can write gallery media,ALL roles=public using=(bucket_id = 'gallery-media'::text) check=(bucket_id = 'gallery-media'::text),null,null,null,null,null,null,null,null,null
+4_storage_bucket,gallery-media,"public=true, listing_policy_checked_in_section_3=yes, objects_not_listed=yes",true,true,true,true,true,true,true,true,true
+5_anon_can_execute,"public.acquire_myrent_booking_sync_lock(p_booking_id uuid, p_payload_erp_id text, p_object_id integer, p_lock_ttl_seconds integer)",security_definer=false,true,null,null,null,true,null,null,null,true
+5_anon_can_execute,"public.claim_myrent_one_shot_attempt(p_booking_id uuid, p_payload_erp_id text, p_object_id integer, p_claim_error text)",security_definer=false,true,null,null,null,true,null,null,null,true
