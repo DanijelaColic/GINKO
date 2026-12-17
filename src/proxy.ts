@@ -5,6 +5,7 @@ import { ADMIN_COOKIE_NAME } from '@/modules/booking/booking.config';
 import { verifyAdminSessionToken } from '@/lib/admin-session';
 import { X_ROBOTS_NOINDEX } from '@/modules/seo/deployment-host';
 import { shouldNoindexForRequest } from '@/modules/seo/indexing';
+import { findLegacyRedirect } from '@/modules/seo/legacy-redirects';
 
 const handleI18nRouting = createMiddleware(routing);
 
@@ -23,8 +24,26 @@ function withRobotsHeader(
   return response;
 }
 
+/** 308 na kanonski path — bez search/hash (stari MyRent query ne smije propagirati). */
+function legacySeoRedirect(
+  request: NextRequest,
+  destinationPath: string,
+): NextResponse {
+  const url = request.nextUrl.clone();
+  url.pathname = destinationPath;
+  url.search = '';
+  url.hash = '';
+  return withRobotsHeader(request, NextResponse.redirect(url, 308));
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // ── MyRent SEO redirecti (prije i18n; bez query passthrough) ───
+  const legacyDest = findLegacyRedirect(pathname);
+  if (legacyDest !== null && legacyDest !== pathname) {
+    return legacySeoRedirect(request, legacyDest);
+  }
 
   // ── Admin route guard (potpisana sesija) ────────────────────────
   if (pathname.startsWith('/admin') && pathname !== '/admin/login') {

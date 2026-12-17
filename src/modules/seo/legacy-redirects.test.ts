@@ -3,92 +3,17 @@ import {
   ALL_LEGACY_REDIRECTS,
   LEGACY_GUIDE_REDIRECTS,
   MYRENT_LEGACY_REDIRECTS,
+  findLegacyRedirect,
+  matchLegacySource,
+  resolveLegacyDestination,
 } from './legacy-redirects';
-
-/** Minimalni matcher za Next.js-style source patterne koje koristimo. */
-function matchSource(sourcePattern: string, path: string): boolean {
-  let i = 0;
-  let out = '^';
-  const s = sourcePattern;
-
-  while (i < s.length) {
-    if (s.startsWith(':locale(', i)) {
-      const end = s.indexOf(')', i);
-      const alts = s.slice(i + ':locale('.length, end);
-      out += `(?:${alts})`;
-      i = end + 1;
-      continue;
-    }
-    if (s.startsWith(':path*', i)) {
-      out += '.*';
-      i += ':path*'.length;
-      continue;
-    }
-    if (s[i] === ':' && /[A-Za-z_]/.test(s[i + 1] ?? '')) {
-      let j = i + 1;
-      while (j < s.length && /[A-Za-z0-9_]/.test(s[j]!)) j += 1;
-      out += '[^/]+';
-      i = j;
-      continue;
-    }
-    const ch = s[i]!;
-    out += /[.*+?^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
-    i += 1;
-  }
-
-  out += '$';
-  return new RegExp(out).test(path);
-}
-
-function resolveDestination(destination: string, path: string) {
-  const localeMatch = path.match(/^\/(en|cs|de)(?:\/|$)/);
-  const locale = localeMatch?.[1];
-  if (!locale) return destination;
-  return destination.replaceAll(':locale', locale);
-}
+import { CANONICAL_SITE_ORIGIN } from './deployment-host';
 
 describe('MYRENT_LEGACY_REDIRECTS', () => {
-  it('sve su permanent: true (301)', () => {
+  it('sve su permanent: true (308 u proxyju)', () => {
     for (const rule of ALL_LEGACY_REDIRECTS) {
       expect(rule.permanent).toBe(true);
     }
-  });
-
-  it('mapira ključne MyRent URL-ove na nove rute', () => {
-    const cases: Array<{ path: string; expectedDest: string }> = [
-      { path: '/en/objects/list', expectedDest: '/en/rooms' },
-      { path: '/en/users/about', expectedDest: '/en' },
-      { path: '/en/pictures/gallery', expectedDest: '/en/gallery' },
-      { path: '/en/reviews/list', expectedDest: '/en' },
-      { path: '/objects/list', expectedDest: '/rooms' },
-      { path: '/pictures/gallery', expectedDest: '/gallery' },
-      { path: '/users/about', expectedDest: '/' },
-      { path: '/hr/objects/list', expectedDest: '/rooms' },
-      { path: '/cs/objects/list', expectedDest: '/cs/rooms' },
-      { path: '/de/pictures/gallery', expectedDest: '/en/gallery' },
-      { path: '/de/objects/list', expectedDest: '/en/rooms' },
-    ];
-
-    for (const { path, expectedDest } of cases) {
-      const rule = MYRENT_LEGACY_REDIRECTS.find((r) => matchSource(r.source, path));
-      expect(rule, `nema redirect za ${path}`).toBeTruthy();
-      expect(resolveDestination(rule!.destination, path)).toBe(expectedDest);
-    }
-  });
-
-  it('mapira stare Zadar guide slugove', () => {
-    const rule = LEGACY_GUIDE_REDIRECTS.find((r) =>
-      matchSource(r.source, '/guides/sto-posjetiti-u-zadru'),
-    );
-    expect(rule?.destination).toBe('/guides/sto-posjetiti-u-daruvaru');
-
-    const en = LEGACY_GUIDE_REDIRECTS.find((r) =>
-      matchSource(r.source, '/en/guides/kako-planirati-odmor-u-zadru'),
-    );
-    expect(en, 'nema EN Zadar guide redirect').toBeTruthy();
-    expect(resolveDestination(en!.destination, '/en/guides/kako-planirati-odmor-u-zadru')).toBe(
-      '/en/guides/kako-planirati-odmor-u-daruvaru',
-    );
   });
 
   it('nema konflikta source patterna (jedinstveni source stringovi)', () => {
@@ -96,9 +21,157 @@ describe('MYRENT_LEGACY_REDIRECTS', () => {
     expect(new Set(sources).size).toBe(sources.length);
   });
 
-  it('ima točno 25 permanent redirect pravila (19 MyRent + 6 guide)', () => {
-    expect(MYRENT_LEGACY_REDIRECTS).toHaveLength(19);
-    expect(LEGACY_GUIDE_REDIRECTS).toHaveLength(6);
-    expect(ALL_LEGACY_REDIRECTS).toHaveLength(25);
+  it('privacy_policy ide na /privacy (ne na /rooms ni /)', () => {
+    const cases: Array<{ path: string; dest: string }> = [
+      { path: '/privacy_policy', dest: '/privacy' },
+      { path: '/users/privacy_policy', dest: '/privacy' },
+      { path: '/objects/users/privacy_policy', dest: '/privacy' },
+      { path: '/hr/users/privacy_policy', dest: '/privacy' },
+      { path: '/hr/objects/users/privacy_policy', dest: '/privacy' },
+      { path: '/en/users/privacy_policy', dest: '/en/privacy' },
+      { path: '/cs/objects/users/privacy_policy', dest: '/cs/privacy' },
+      { path: '/de/users/privacy_policy', dest: '/en/privacy' },
+      { path: '/de/objects/users/privacy_policy', dest: '/en/privacy' },
+    ];
+    for (const { path, dest } of cases) {
+      expect(findLegacyRedirect(path), path).toBe(dest);
+    }
+  });
+
+  it('GSC MyRent URL-ovi iz audita', () => {
+    expect(findLegacyRedirect('/blogs/users/about')).toBe('/');
+    expect(findLegacyRedirect('/blogs/pictures/gallery')).toBe('/gallery');
+    expect(findLegacyRedirect('/objects/objects/list')).toBe('/rooms');
+    expect(findLegacyRedirect('/objects/users/privacy_policy')).toBe('/privacy');
+    expect(findLegacyRedirect('/home/pictures/gallery')).toBe('/gallery');
+    expect(findLegacyRedirect('/cs/objects/list')).toBe('/cs/rooms');
+    expect(findLegacyRedirect('/cs/objects/list/')).toBe('/cs/rooms');
+    expect(findLegacyRedirect('/blogs/users/price_lists')).toBe('/rooms');
+  });
+
+  it('galerije → /gallery; popisi/cjenici → /rooms; about/reviews → home', () => {
+    expect(findLegacyRedirect('/pictures/gallery')).toBe('/gallery');
+    expect(findLegacyRedirect('/en/pictures/gallery')).toBe('/en/gallery');
+    expect(findLegacyRedirect('/home/pictures/gallery')).toBe('/gallery');
+    expect(findLegacyRedirect('/objects/list')).toBe('/rooms');
+    expect(findLegacyRedirect('/blogs/objects/list')).toBe('/rooms');
+    expect(findLegacyRedirect('/users/price_lists')).toBe('/rooms');
+    expect(findLegacyRedirect('/en/users/price_lists')).toBe('/en/rooms');
+    expect(findLegacyRedirect('/users/about')).toBe('/');
+    expect(findLegacyRedirect('/reviews/list')).toBe('/');
+    expect(findLegacyRedirect('/blogs/reviews/list')).toBe('/');
+    expect(findLegacyRedirect('/home/users/about')).toBe('/');
+  });
+
+  it('zadržava postojeća locale mapiranja', () => {
+    expect(findLegacyRedirect('/en/objects/list')).toBe('/en/rooms');
+    expect(findLegacyRedirect('/en/users/about')).toBe('/en');
+    expect(findLegacyRedirect('/hr/objects/list')).toBe('/rooms');
+    expect(findLegacyRedirect('/cs/objects/list')).toBe('/cs/rooms');
+    expect(findLegacyRedirect('/de/objects/list')).toBe('/en/rooms');
+    expect(findLegacyRedirect('/de/pictures/gallery')).toBe('/en/gallery');
+  });
+
+  it('specifična privacy pravila pobjeđuju objects catch-all', () => {
+    const privacyIdx = MYRENT_LEGACY_REDIRECTS.findIndex(
+      (r) => r.source === '/objects/users/privacy_policy',
+    );
+    const objectsCatchIdx = MYRENT_LEGACY_REDIRECTS.findIndex(
+      (r) => r.source === '/objects/:path*',
+    );
+    expect(privacyIdx).toBeGreaterThanOrEqual(0);
+    expect(objectsCatchIdx).toBeGreaterThan(privacyIdx);
+  });
+
+  it('ne hvata nepoznate /api /payment /admin puteve', () => {
+    expect(findLegacyRedirect('/api/questions')).toBeNull();
+    expect(findLegacyRedirect('/api/payments/checkout')).toBeNull();
+    expect(findLegacyRedirect('/admin/login')).toBeNull();
+    expect(findLegacyRedirect('/booking')).toBeNull();
+    expect(findLegacyRedirect('/payment')).toBeNull();
+    expect(findLegacyRedirect('/payments')).toBeNull();
+  });
+
+  it('nema self-redirect petlje (destination ≠ matched path)', () => {
+    const samples = [
+      '/users/about',
+      '/objects/list',
+      '/blogs/users/about',
+      '/privacy_policy',
+      '/en/rooms',
+      '/gallery',
+      '/',
+    ];
+    for (const path of samples) {
+      const dest = findLegacyRedirect(path);
+      if (dest !== null) {
+        expect(dest).not.toBe(path);
+      }
+    }
+  });
+});
+
+describe('LEGACY_GUIDE_REDIRECTS', () => {
+  it('mapira stare Zadar guide slugove', () => {
+    expect(findLegacyRedirect('/guides/sto-posjetiti-u-zadru')).toBe(
+      '/guides/sto-posjetiti-u-daruvaru',
+    );
+    expect(findLegacyRedirect('/en/guides/kako-planirati-odmor-u-zadru')).toBe(
+      '/en/guides/kako-planirati-odmor-u-daruvaru',
+    );
+    expect(LEGACY_GUIDE_REDIRECTS.length).toBe(6);
+  });
+});
+
+describe('matchLegacySource / resolveLegacyDestination', () => {
+  it('locale + path* matching', () => {
+    expect(matchLegacySource('/:locale(en|cs)/objects/:path*', '/en/objects/list')).toBe(
+      true,
+    );
+    expect(matchLegacySource('/objects/:path*', '/objects/objects/list')).toBe(true);
+    expect(matchLegacySource('/blogs/users/:path*', '/blogs/users/about')).toBe(true);
+    expect(matchLegacySource('/blogs/users/:path*', '/blogs/pictures/gallery')).toBe(
+      false,
+    );
+  });
+
+  it('resolveLegacyDestination zamjenjuje :locale', () => {
+    expect(resolveLegacyDestination('/:locale/rooms', '/en/objects/list')).toBe(
+      '/en/rooms',
+    );
+    expect(resolveLegacyDestination('/privacy', '/en/users/privacy_policy')).toBe(
+      '/privacy',
+    );
+  });
+});
+
+describe('canonical odredišta (produkcijski origin)', () => {
+  it('javna odredišta su relativni pathovi koji se slažu s www kanonikom', () => {
+    const dests = [
+      findLegacyRedirect('/blogs/users/about'),
+      findLegacyRedirect('/blogs/pictures/gallery'),
+      findLegacyRedirect('/objects/users/privacy_policy'),
+      findLegacyRedirect('/users/price_lists'),
+      findLegacyRedirect('/en/users/privacy_policy'),
+    ];
+    for (const d of dests) {
+      expect(d).toBeTruthy();
+      expect(d!.startsWith('/')).toBe(true);
+      expect(d).not.toMatch(/ginko-tau|vercel\.app|https?:/i);
+      // Apsolutni kanonik bi bio origin + path
+      expect(`${CANONICAL_SITE_ORIGIN}${d === '/' ? '' : d}`).toMatch(
+        /^https:\/\/www\.ginko-sobe\.com/,
+      );
+    }
+  });
+});
+
+describe('query stripping ugovor (proxy koristi destination path only)', () => {
+  it('findLegacyRedirect ignorira da path nema query — destination je čist path', () => {
+    const dest = findLegacyRedirect('/users/privacy_policy');
+    expect(dest).toBe('/privacy');
+    expect(dest).not.toContain('?');
+    expect(dest).not.toContain('token');
+    expect(dest).not.toContain('oid');
   });
 });
