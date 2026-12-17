@@ -12,6 +12,9 @@ export {
   ALL_LEGACY_REDIRECTS,
   LEGACY_GUIDE_REDIRECTS,
   MYRENT_LEGACY_REDIRECTS,
+  findLegacyRedirect,
+  matchLegacySource,
+  resolveLegacyDestination,
 } from './legacy-redirects';
 export type { LegacyRedirect } from './legacy-redirects';
 export {
