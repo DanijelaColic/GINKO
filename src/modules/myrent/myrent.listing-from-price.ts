@@ -30,6 +30,23 @@ export const LISTING_REFERENCE_ADULTS = 2;
 export const LISTING_WINDOW_START_DAYS = 7;
 export const LISTING_WINDOW_END_DAYS = 90;
 
+/**
+ * Broj odraslih za listing: napomena „Od X €” i referentni MyRent quote.
+ * min(2, capacity) — Ginko 6 (capacity 1) → 1; ostale jedinice → 2.
+ */
+export function listingReferenceAdultsForCapacity(capacity: number): number {
+  const cap = Number.isFinite(capacity) ? Math.floor(capacity) : LISTING_REFERENCE_ADULTS;
+  return Math.min(LISTING_REFERENCE_ADULTS, Math.max(1, cap));
+}
+
+/** Isti izvor kao napomena: capacity iz rooms.config po slug-u. */
+export function listingReferenceAdultsForSlug(roomSlug: string): number {
+  const room = staticRooms.find((r) => r.slug === roomSlug);
+  return listingReferenceAdultsForCapacity(
+    room?.capacity ?? LISTING_REFERENCE_ADULTS,
+  );
+}
+
 export type ListingFromPriceEntry =
   | {
       mode: 'from';
@@ -131,7 +148,7 @@ async function quoteReferenceStay(params: {
   checkIn: string;
   checkOut: string;
 }): Promise<{ perNight: number; total: number; nights: number; source: 'myrent_period' | 'myrent_mock' } | null> {
-  const adults = LISTING_REFERENCE_ADULTS;
+  const adults = listingReferenceAdultsForSlug(params.roomSlug);
   const children = 0;
 
   if (isMyRentPricingMock()) {

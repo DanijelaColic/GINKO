@@ -7,7 +7,10 @@ import { Link } from '@/i18n/navigation';
 import type { Room } from '@/modules/rooms/room.types';
 import { buildAvailabilityHref } from '@/modules/booking/booking.config';
 import { getRoomPriceDisplay } from '@/modules/booking/room-display-price';
-import type { ListingFromPriceMap } from '@/modules/myrent/myrent.listing-from-price';
+import {
+  listingReferenceAdultsForSlug,
+  type ListingFromPriceMap,
+} from '@/modules/myrent/myrent.listing-from-price';
 import RoomPriceListing from '@/components/hotel/RoomPriceListing';
 
 type Props = {
@@ -29,7 +32,8 @@ type Props = {
     wellnessBadge?: string;
     selectDatesHint: string;
     fromPerNightLabel: string;
-    fromPriceNote: string;
+    /** ICU fromPriceNote({ count }) — count = listingReferenceAdultsForSlug */
+    formatFromPriceNote: (adults: number) => string;
   };
   myRentPricingEnabled?: boolean;
   listingFromBySlug?: ListingFromPriceMap;
@@ -47,6 +51,9 @@ export default function RoomCard({
     room,
     myRentPricingEnabled,
     listingFromBySlug?.[room.slug],
+  );
+  const fromPriceNote = labels.formatFromPriceNote(
+    listingReferenceAdultsForSlug(room.slug),
   );
 
   return (
@@ -139,7 +146,7 @@ export default function RoomCard({
               display={priceDisplay}
               perNightLabel={labels.perNight}
               fromPerNightLabel={labels.fromPerNightLabel}
-              fromPriceNote={labels.fromPriceNote}
+              fromPriceNote={fromPriceNote}
               selectDatesHint={labels.selectDatesHint}
             />
           </div>

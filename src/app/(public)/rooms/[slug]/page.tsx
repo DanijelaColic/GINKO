@@ -31,7 +31,10 @@ import {
   getJsonLdOfferPrice,
   getRoomPriceDisplay,
 } from '@/modules/booking/room-display-price';
-import { getListingFromPriceMap } from '@/modules/myrent/myrent.listing-from-price';
+import {
+  getListingFromPriceMap,
+  listingReferenceAdultsForSlug,
+} from '@/modules/myrent/myrent.listing-from-price';
 
 type Props = {
   params: Promise<{ slug: string }>;
@@ -310,7 +313,9 @@ export default async function RoomDetailPage({ params }: Props) {
                           )}
                         </p>
                         <p className="text-xs text-muted leading-snug">
-                          {tPricing('fromPriceNote')}
+                          {tPricing('fromPriceNote', {
+                            count: listingReferenceAdultsForSlug(room.slug),
+                          })}
                         </p>
                       </div>
                     ) : (
