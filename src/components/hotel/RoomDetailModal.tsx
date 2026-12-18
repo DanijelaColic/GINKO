@@ -25,10 +25,8 @@ import type { RoomReserveState } from '@/components/hotel/room-reserve-state';
 import { nightCountLabel, type AvailabilityLabels } from '@/components/hotel/AvailabilitySection';
 import { roomNeedsExtraBed } from '@/modules/booking/guest-occupancy';
 import { getRoomPriceDisplay } from '@/modules/booking/room-display-price';
-import {
-  listingReferenceAdultsForSlug,
-  type ListingFromPriceMap,
-} from '@/modules/myrent/myrent.listing-from-price';
+import type { ListingFromPriceMap } from '@/modules/myrent/myrent.listing-from-price';
+import { fromPriceNoteForSlug } from '@/modules/booking/from-price-note';
 
 type RoomStatus = {
   available: boolean;
@@ -329,10 +327,11 @@ export default function RoomDetailModal({
                       String(listingPerNight ?? listingDisplay.perNight),
                     )}
                   </p>
-                  {labels.formatFromPriceNote ? (
+                  {fromPriceNoteForSlug(labels.fromPriceNoteBySlug, room.slug) ? (
                     <p className="text-[11px] text-muted mt-1 leading-snug">
-                      {labels.formatFromPriceNote(
-                        listingReferenceAdultsForSlug(room.slug),
+                      {fromPriceNoteForSlug(
+                        labels.fromPriceNoteBySlug,
+                        room.slug,
                       )}
                     </p>
                   ) : null}
