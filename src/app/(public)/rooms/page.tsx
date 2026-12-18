@@ -15,7 +15,11 @@ import RoomGrid from '@/components/hotel/RoomGrid';
 import { InternalLinks } from '@/components/seo/InternalLinks';
 import type { RoomLocale } from '@/modules/rooms/room.types';
 import { isMyRentPricingEnabled } from '@/modules/myrent/myrent.pricing-config';
-import { getListingFromPriceMap } from '@/modules/myrent/myrent.listing-from-price';
+import {
+  getListingFromPriceMap,
+  listingReferenceAdultsForSlug,
+} from '@/modules/myrent/myrent.listing-from-price';
+import { buildFromPriceNoteBySlug } from '@/modules/booking/from-price-note';
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = getValidLocale(await getLocale());
@@ -31,6 +35,12 @@ export default async function RoomsPage() {
   const listingFromBySlug = myRentPricingEnabled
     ? await getListingFromPriceMap()
     : {};
+  // Samo serijalizirani stringovi — funkcije ne smiju ići u Client Component.
+  const fromPriceNoteBySlug = buildFromPriceNoteBySlug(
+    rooms.map((room) => room.slug),
+    (count) => tPricing('fromPriceNote', { count }),
+    listingReferenceAdultsForSlug,
+  );
 
   const cardLabels = {
     itemLabel: t('itemLabel'),
@@ -46,7 +56,7 @@ export default async function RoomsPage() {
     wellnessBadge: t('wellnessBadge'),
     selectDatesHint: tPricing('selectDatesHint'),
     fromPerNightLabel: tPricing('fromPerNight'),
-    formatFromPriceNote: (count: number) => tPricing('fromPriceNote', { count }),
+    fromPriceNoteBySlug,
   };
 
   const filterLabels = {

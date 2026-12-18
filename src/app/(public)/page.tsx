@@ -22,7 +22,11 @@ import { getGoogleReviews } from '@/modules/reviews/google-reviews.service';
 import { RichParagraph } from '@/modules/seo/rich-paragraph';
 import { CONTACT_EMAIL, AVAILABILITY_SECTION_HREF, OVERVIEW_SECTION_ID, CONTACT_PHONE_TEL, CONTACT_PHONE_DISPLAY } from '@/modules/booking/booking.config';
 import { isMyRentPricingEnabled } from '@/modules/myrent/myrent.pricing-config';
-import { getListingFromPriceMap } from '@/modules/myrent/myrent.listing-from-price';
+import {
+  getListingFromPriceMap,
+  listingReferenceAdultsForSlug,
+} from '@/modules/myrent/myrent.listing-from-price';
+import { buildFromPriceNoteBySlug } from '@/modules/booking/from-price-note';
 
 // Title/description/robots dolaze iz root layout getRootMetadata — ne ponavljati ovdje
 // (inače Next template napravi „Brand | Brand“).
@@ -72,6 +76,12 @@ export default async function HomePage() {
   const listingFromBySlug = myRentPricingEnabled
     ? await getListingFromPriceMap()
     : {};
+  // Samo serijalizirani stringovi — funkcije ne smiju ići u Client Component.
+  const fromPriceNoteBySlug = buildFromPriceNoteBySlug(
+    rooms.map((room) => room.slug),
+    (count) => tPricing('fromPriceNote', { count }),
+    listingReferenceAdultsForSlug,
+  );
 
   const availabilityLabels = {
     selectDates: t('availabilitySelectDates'),
@@ -97,7 +107,7 @@ export default async function HomePage() {
     perNight: t('availabilityPerNight'),
     selectDatesPriceHint: tPricing('selectDatesHint'),
     fromPerNightLabel: tPricing('fromPerNight'),
-    formatFromPriceNote: (count: number) => tPricing('fromPriceNote', { count }),
+    fromPriceNoteBySlug,
     pricingUnavailable: t('availabilityPricingUnavailable'),
     depositLabel: t('availabilityDepositLabel'),
     nightOne: t('availabilityNightOne'),

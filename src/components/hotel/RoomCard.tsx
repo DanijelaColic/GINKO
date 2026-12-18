@@ -7,10 +7,11 @@ import { Link } from '@/i18n/navigation';
 import type { Room } from '@/modules/rooms/room.types';
 import { buildAvailabilityHref } from '@/modules/booking/booking.config';
 import { getRoomPriceDisplay } from '@/modules/booking/room-display-price';
+import type { ListingFromPriceMap } from '@/modules/myrent/myrent.listing-from-price';
 import {
-  listingReferenceAdultsForSlug,
-  type ListingFromPriceMap,
-} from '@/modules/myrent/myrent.listing-from-price';
+  fromPriceNoteForSlug,
+  type FromPriceNoteBySlug,
+} from '@/modules/booking/from-price-note';
 import RoomPriceListing from '@/components/hotel/RoomPriceListing';
 
 type Props = {
@@ -32,8 +33,8 @@ type Props = {
     wellnessBadge?: string;
     selectDatesHint: string;
     fromPerNightLabel: string;
-    /** ICU fromPriceNote({ count }) — count = listingReferenceAdultsForSlug */
-    formatFromPriceNote: (adults: number) => string;
+    /** Gotove ICU napomene po slug-u — serijalizirano s servera. */
+    fromPriceNoteBySlug: FromPriceNoteBySlug;
   };
   myRentPricingEnabled?: boolean;
   listingFromBySlug?: ListingFromPriceMap;
@@ -52,8 +53,9 @@ export default function RoomCard({
     myRentPricingEnabled,
     listingFromBySlug?.[room.slug],
   );
-  const fromPriceNote = labels.formatFromPriceNote(
-    listingReferenceAdultsForSlug(room.slug),
+  const fromPriceNote = fromPriceNoteForSlug(
+    labels.fromPriceNoteBySlug,
+    room.slug,
   );
 
   return (
