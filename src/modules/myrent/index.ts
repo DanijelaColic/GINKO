@@ -43,6 +43,8 @@ export {
   computeListingFromPriceMap,
   LISTING_FROM_CACHE_SECONDS,
   LISTING_REFERENCE_ADULTS,
+  listingReferenceAdultsForCapacity,
+  listingReferenceAdultsForSlug,
   requiredStayNightsFromDay,
   stayNightsFreeInCalendar,
 } from './myrent.listing-from-price';

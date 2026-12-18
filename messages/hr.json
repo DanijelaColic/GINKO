@@ -7,7 +7,7 @@
   "pricingDisplay": {
     "selectDatesHint": "Cijena ovisi o terminu – odaberite datume.",
     "fromPerNight": "Od {amount} € / noć",
-    "fromPriceNote": "Za 2 odrasle osobe, referentni slobodni termin u idućih 90 dana. Konačna cijena ovisi o odabranim datumima."
+    "fromPriceNote": "Za {count, plural, one {# odraslu osobu} few {# odrasle osobe} other {# odraslih osoba}}, referentni slobodni termin u idućih 90 dana. Konačna cijena ovisi o odabranim datumima."
   },
   "metadata": {
     "layout": {
@@ -179,7 +179,7 @@
       "01-cover": "Ginko Boutique Rooms & Wellness — soba"
     },
     "aboutHeading": "Boutique smještaj u centru Daruvara",
-    "aboutP1": "Smješten u samom srcu Daruvara, na Ulici Tomaša Garika Masaryka 1, GINKO Boutique Rooms & Wellness nudi jedinstven spoj elegancije, udobnosti i opuštanja. Inspiraciju za naziv pronašli smo u najstarijem i najpoznatijem stablu Ginkgo biloba u Europi koje od 18. stoljeća krasi perivoj dvorca Janković.",
+    "aboutP1": "Smješten u samom srcu Daruvara, u Ulici Tomaša Garika Masaryka 1, GINKO Boutique Rooms & Wellness nudi jedinstven spoj elegancije, udobnosti i opuštanja. Inspiraciju za naziv pronašli smo u najstarijem i najpoznatijem stablu Ginkgo biloba u Europi koje od 18. stoljeća krasi perivoj dvorca Janković.",
     "aboutP2": "Naš smještaj u Daruvaru — moderno uređene [sobe u Daruvaru](/sobe-daruvar) i wellness apartmani — nalazi se unutar zaštićene povijesne jezgre, na svega nekoliko minuta hoda od Daruvarskih toplica i aqua parka Aquae Ballisae. Za fokus na blizinu bazena vidi [smještaj uz Daruvarske toplice](/smjestaj-uz-daruvarske-toplice). GINKO je idealan izbor za wellness odmor, obiteljski vikend, poslovna putovanja ili oporavak nakon medicinskih i estetskih zahvata.",
     "aboutP3": "Bilo da želite uživati u [privatnom wellnessu](/wellness-daruvar), istražiti ljepote Daruvara ili pronaći mirno mjesto za odmor, GINKO Boutique Rooms & Wellness pružit će vam vrhunsku uslugu i osjećaj doma u gradu zelenila i piva.",
     "ctaTitle": "Spremi se za odmor?",

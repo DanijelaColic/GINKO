@@ -7,7 +7,7 @@
   "pricingDisplay": {
     "selectDatesHint": "Cena závisí na termínu – vyberte data.",
     "fromPerNight": "Od {amount} € / noc",
-    "fromPriceNote": "Pro 2 dospělé, první volný referenční termín v příštích 90 dnech. Konečná cena závisí na zvolených datech."
+    "fromPriceNote": "Pro {count, plural, one {# dospělého} few {# dospělé} other {# dospělých}}, první volný referenční termín v příštích 90 dnech. Konečná cena závisí na zvolených datech."
   },
   "metadata": {
     "layout": {

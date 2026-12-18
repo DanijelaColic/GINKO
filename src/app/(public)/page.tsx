@@ -97,7 +97,7 @@ export default async function HomePage() {
     perNight: t('availabilityPerNight'),
     selectDatesPriceHint: tPricing('selectDatesHint'),
     fromPerNightLabel: tPricing('fromPerNight'),
-    fromPriceNote: tPricing('fromPriceNote'),
+    formatFromPriceNote: (count: number) => tPricing('fromPriceNote', { count }),
     pricingUnavailable: t('availabilityPricingUnavailable'),
     depositLabel: t('availabilityDepositLabel'),
     nightOne: t('availabilityNightOne'),

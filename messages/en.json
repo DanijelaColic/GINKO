@@ -7,7 +7,7 @@
   "pricingDisplay": {
     "selectDatesHint": "Price depends on dates – select your stay.",
     "fromPerNight": "From {amount} € / night",
-    "fromPriceNote": "For 2 adults, first available reference date in the next 90 days. Final price depends on your selected dates."
+    "fromPriceNote": "For {count, plural, one {# adult} other {# adults}}, first available reference date in the next 90 days. Final price depends on your selected dates."
   },
   "metadata": {
     "layout": {

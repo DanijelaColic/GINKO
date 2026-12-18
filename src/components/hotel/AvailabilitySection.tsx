@@ -43,7 +43,10 @@ import {
 } from '@/modules/booking/guest-occupancy';
 import { scrollToElement, scrollToSectionId } from '@/lib/scroll-to-section';
 import { getRoomPriceDisplay } from '@/modules/booking/room-display-price';
-import type { ListingFromPriceMap } from '@/modules/myrent/myrent.listing-from-price';
+import {
+  listingReferenceAdultsForSlug,
+  type ListingFromPriceMap,
+} from '@/modules/myrent/myrent.listing-from-price';
 
 const FIELD_CLASS =
   'text-text text-sm font-medium bg-transparent outline-none cursor-pointer w-full';
@@ -76,7 +79,8 @@ export type AvailabilityLabels = {
   /** Prije pretrage — MyRent slugovi bez fiksne listing cijene. */
   selectDatesPriceHint?: string;
   fromPerNightLabel?: string;
-  fromPriceNote?: string;
+  /** ICU fromPriceNote({ count }) — po kapacitetu jedinice */
+  formatFromPriceNote?: (adults: number) => string;
   /** MyRent pricing unavailable (flag on). */
   pricingUnavailable?: string;
   depositLabel?: string;
@@ -816,9 +820,11 @@ export default function AvailabilitySection({
                               ) : null}
                             </span>
                           </label>
-                          {showFromListing && labels.fromPriceNote ? (
+                          {showFromListing && labels.formatFromPriceNote ? (
                             <p className="px-3 py-2 text-[11px] text-muted leading-snug bg-stone-light/50">
-                              {labels.fromPriceNote}
+                              {labels.formatFromPriceNote(
+                                listingReferenceAdultsForSlug(room.slug),
+                              )}
                             </p>
                           ) : null}
                         </div>
@@ -892,9 +898,11 @@ export default function AvailabilitySection({
                                     String(basePrice),
                                   )}
                                 </p>
-                                {labels.fromPriceNote ? (
+                                {labels.formatFromPriceNote ? (
                                   <p className="text-[11px] text-muted mt-1 leading-snug">
-                                    {labels.fromPriceNote}
+                                    {labels.formatFromPriceNote(
+                                      listingReferenceAdultsForSlug(room.slug),
+                                    )}
                                   </p>
                                 ) : null}
                               </div>

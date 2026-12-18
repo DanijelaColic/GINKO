@@ -46,7 +46,7 @@ export default async function RoomsPage() {
     wellnessBadge: t('wellnessBadge'),
     selectDatesHint: tPricing('selectDatesHint'),
     fromPerNightLabel: tPricing('fromPerNight'),
-    fromPriceNote: tPricing('fromPriceNote'),
+    formatFromPriceNote: (count: number) => tPricing('fromPriceNote', { count }),
   };
 
   const filterLabels = {
