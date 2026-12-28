@@ -17,6 +17,10 @@ Stavi fotografije u foldere ispod. U kodu se koriste putanje koje počinju s `/i
 | Datoteka | Što staviti |
 |----------|-------------|
 | `exterior-01.jpg` | Glavna hero slika (fasada ili najljepši kadar objekta) — koristi se i za SEO preview |
+| `exterior-01-750.webp` / `.avif` | Mobilni LCP hero (preload + srcset) |
+| `exterior-01-828.webp` / `.avif` | Mobilni hero za srednji DPR |
+| `exterior-01-1080.webp` / `.avif` | Mobilni hero za veći DPR |
+| `exterior-01.avif` | Desktop AVIF hero |
 | `cta-banner.jpg` | *(opcionalno)* Donji banner na naslovnici |
 
 **Preporuka:** horizontalna slika, min. 1920 px širine.

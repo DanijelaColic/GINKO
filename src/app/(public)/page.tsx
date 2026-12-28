@@ -9,6 +9,7 @@ import { getValidLocale } from '@/i18n/messages';
 import { getRooms } from '@/modules/rooms/room.repository';
 import type { RoomLocale } from '@/modules/rooms/room.types';
 import HeroSearchBar from '@/components/hotel/HeroSearchBar';
+import HomeHeroImage from '@/components/hotel/HomeHeroImage';
 import AvailabilityCtaLink from '@/components/hotel/AvailabilityCtaLink';
 import PropertyGallery from '@/components/hotel/PropertyGallery';
 import type { GalleryImage } from '@/components/hotel/PropertyGallery';
@@ -57,21 +58,19 @@ function propertyImageAltKey(src: string) {
 
 const FEATURE_ICONS = [Car, Wifi, Wind, Waves, TreePine, Star];
 
-export default async function HomePage() {
-  const locale = getValidLocale(await getLocale());
+/** Below-fold: sobe / MyRent / recenzije ne smiju blokirati hero HTML. */
+async function HomeAvailabilityBlock({
+  locale,
+}: {
+  locale: ReturnType<typeof getValidLocale>;
+}) {
   const t = await getTranslations('homePage');
+  const tPricing = await getTranslations('pricingDisplay');
   const [rooms, googleReviews] = await Promise.all([
     getRooms(locale as RoomLocale),
     getGoogleReviews(),
   ]);
 
-  const features = [1, 2, 3, 4, 5, 6].map((n) => ({
-    title: t(`feature${n}Title` as Parameters<typeof t>[0]),
-    desc: t(`feature${n}Desc` as Parameters<typeof t>[0]),
-    Icon: FEATURE_ICONS[n - 1],
-  }));
-
-  const tPricing = await getTranslations('pricingDisplay');
   const myRentPricingEnabled = isMyRentPricingEnabled();
   const listingFromBySlug = myRentPricingEnabled
     ? await getListingFromPriceMap()
@@ -131,6 +130,36 @@ export default async function HomePage() {
     guestsDone: t('heroGuestsDone'),
   };
 
+  return (
+    <AvailabilitySection
+      rooms={rooms}
+      labels={availabilityLabels}
+      myRentPricingEnabled={myRentPricingEnabled}
+      listingFromBySlug={listingFromBySlug}
+      reviewSummary={
+        googleReviews
+          ? { rating: googleReviews.rating, reviewCount: googleReviews.reviewCount }
+          : null
+      }
+    />
+  );
+}
+
+async function HomeReviewsBlock() {
+  const googleReviews = await getGoogleReviews();
+  return <PropertyReviewsSection data={googleReviews} />;
+}
+
+export default async function HomePage() {
+  const locale = getValidLocale(await getLocale());
+  const t = await getTranslations('homePage');
+
+  const features = [1, 2, 3, 4, 5, 6].map((n) => ({
+    title: t(`feature${n}Title` as Parameters<typeof t>[0]),
+    desc: t(`feature${n}Desc` as Parameters<typeof t>[0]),
+    Icon: FEATURE_ICONS[n - 1],
+  }));
+
   const propertyImages: GalleryImage[] = PROPERTY_IMAGE_SRCS.map((src) => ({
     src,
     alt: t(`galleryAlts.${propertyImageAltKey(src)}` as Parameters<typeof t>[0]),
@@ -143,14 +172,7 @@ export default async function HomePage() {
       {/* ------------------------------------------------------------------ */}
       <section className="relative min-h-[88vh] flex flex-col items-center justify-center px-4 py-24">
         <div className="absolute inset-0 overflow-hidden">
-          <Image
-            src="/images/hero/exterior-01.webp"
-            alt={t('heroImageAlt')}
-            fill
-            priority
-            className="object-cover object-center"
-            sizes="100vw"
-          />
+          <HomeHeroImage alt={t('heroImageAlt')} />
           <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-black/40 to-black/65" />
         </div>
 
@@ -270,21 +292,15 @@ export default async function HomePage() {
       {/* RASPOLOŽIVOST                                                        */}
       {/* ------------------------------------------------------------------ */}
       <Suspense fallback={null}>
-        <AvailabilitySection
-          rooms={rooms}
-          labels={availabilityLabels}
-          myRentPricingEnabled={myRentPricingEnabled}
-          listingFromBySlug={listingFromBySlug}
-          reviewSummary={googleReviews
-            ? { rating: googleReviews.rating, reviewCount: googleReviews.reviewCount }
-            : null}
-        />
+        <HomeAvailabilityBlock locale={locale} />
       </Suspense>
 
       {/* ------------------------------------------------------------------ */}
       {/* RECENZIJE GOSTIJU                                                    */}
       {/* ------------------------------------------------------------------ */}
-      <PropertyReviewsSection data={googleReviews} />
+      <Suspense fallback={null}>
+        <HomeReviewsBlock />
+      </Suspense>
 
       {/* ------------------------------------------------------------------ */}
       {/* OKOLICA OBJEKTA                                                     */}
@@ -309,6 +325,8 @@ export default async function HomePage() {
           src="/images/hero/hero-01.webp"
           alt={t('ctaImageAlt')}
           fill
+          loading="lazy"
+          decoding="async"
           className="object-cover object-center"
           sizes="100vw"
         />

@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { Inter, Playfair_Display } from 'next/font/google';
 import { NextIntlClientProvider } from 'next-intl';
@@ -13,13 +14,30 @@ const inter = Inter({
   variable: '--font-inter',
   subsets: ['latin', 'latin-ext'],
   display: 'swap',
+  preload: true,
 });
 
 const playfair = Playfair_Display({
   variable: '--font-playfair',
   subsets: ['latin', 'latin-ext'],
   display: 'swap',
+  preload: true,
 });
+
+/** JSON-LD čeka Google recenzije — ne smije držati first HTML / LCP. */
+async function LodgingStructuredData({
+  locale,
+}: {
+  locale: ReturnType<typeof getValidLocale>;
+}) {
+  const structuredData = await getStructuredData(locale);
+  return (
+    <script
+      type="application/ld+json"
+      dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
+    />
+  );
+}
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = getValidLocale(await getLocale());
@@ -33,7 +51,6 @@ export default async function RootLayout({
 }) {
   const locale = getValidLocale(await getLocale());
   const messages = await getMessages();
-  const structuredData = await getStructuredData(locale);
 
   return (
     <html
@@ -41,10 +58,9 @@ export default async function RootLayout({
       className={`${inter.variable} ${playfair.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
-        />
+        <Suspense fallback={null}>
+          <LodgingStructuredData locale={locale} />
+        </Suspense>
         <NextIntlClientProvider messages={messages}>
           {children}
           <CookieBanner />

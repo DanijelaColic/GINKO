@@ -60,7 +60,8 @@ export default function PropertyGallery({ images }: Props) {
               src={img1.src}
               alt={img1.alt}
               fill
-              priority
+              loading="lazy"
+              decoding="async"
               className="object-cover hover:scale-105 transition-transform duration-500"
               sizes="(max-width: 768px) 66vw, 66vw"
             />

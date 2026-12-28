@@ -79,6 +79,11 @@ function AuthorAvatar({ name, photoUrl }: { name: string; photoUrl?: string }) {
       <img
         src={photoUrl}
         alt=""
+        width={40}
+        height={40}
+        loading="lazy"
+        decoding="async"
+        fetchPriority="low"
         className="shrink-0 w-10 h-10 rounded-full object-cover"
       />
     );
